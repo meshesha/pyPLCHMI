@@ -467,7 +467,22 @@ so *Current search / filter* matches the table exactly.
   `GET /api/icons` (search, with shapes) and `GET /api/icons/<style>/<name>`.
 * **Designer** – `state.selection` (all ids) and `state.selected` (primary, shows the
   property panel/handles). Multi-selection panel = proxy object with the common values of
-  opacity, lock and visibility. Context menu = custom `.dz-menu`. The clipboard
+  opacity, lock and visibility. Rubber-band selection: `state.drag.mode = "marquee"`
+  (pointer-down on an empty spot, a locked element, or with Shift/Ctrl); elements whose
+  rotated bounding box lies fully inside the frame are selected, locked ones are skipped;
+  no movement = a normal click.
+* **Value colour rules** – `value.colorRules = [{op, value, to, color, bg, frame, blink}]`,
+  first match wins (`HMIRender.matchColorRule`); ops `between/lt/le/gt/ge` (numbers) and
+  `eq/ne/contains` (number or text). Legacy `lo`/`hi`/`alarmColor` are converted by
+  `layout.sanitize_element` on save/import and read by `HMIRender.colorRules` for
+  layouts stored before. Edited in the `#rules-modal` table.
+* **Table element** – `type: "table"`, `rows`, `cols`, `cells` (rows x cols strings,
+  shaped server-side), `header`, colours/font. Equal row heights / column widths;
+  inserting a row/column grows the element. Cells are edited with an HTML `<input>`
+  placed over the cell (double-click) and via the context menu (`tableMenu`).
+* **Long texts in value boxes** – `HMIRender.fitValueText` cuts the (monospace) text to
+  the box width with "…"; the full tag name stays in the `<title>` tooltip and the
+  designer's properties panel. Context menu = custom `.dz-menu`. The clipboard
   (`{elements, points}`) is mirrored to `localStorage` so it works across screens;
   pasting links missing tags via `POST /api/dashboards/<id>/tags`.
 * **SVG export** (client side) – renders the current layout into a detached `<svg>` with

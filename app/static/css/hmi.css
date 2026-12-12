@@ -137,7 +137,7 @@ main.hmi-page-mimic { min-height: calc(100vh - 53px); }
 .hmi-blink-el { animation: hmi-blink 1s steps(2, jump-none) infinite; }
 .hmi-el.hmi-bad .hmi-value-text { fill: var(--hmi-muted); }
 .hmi-el.hmi-stale .hmi-value-text { fill: var(--hmi-warn); }
-.hmi-alarm .hmi-value-box { stroke: #e74c3c; stroke-width: 3; }
+.hmi-alarm .hmi-value-box { stroke: var(--hmi-frame, #e74c3c); stroke-width: 3; }
 .mimic-svg .hmi-link, .mimic-svg .hmi-btn { cursor: pointer; }
 .mimic-svg .hmi-btn:hover .hmi-btn-face { filter: brightness(1.15); }
 .mimic-svg .hmi-btn.hmi-pressed .hmi-btn-face, .mimic-svg .hmi-btn:active .hmi-btn-face { filter: brightness(.8); }
@@ -192,6 +192,17 @@ main.dz-page > #hmi-flashes { position: fixed; inset-inline-end: 1rem; bottom: 2
 .dz-tag { border: 1px solid var(--hmi-border); border-inline-start: 3px solid var(--hmi-accent); border-radius: .3rem; padding: .25rem .4rem; background: var(--hmi-raised); cursor: grab; font-size: .78rem; }
 .dz-tag small { display: block; color: var(--hmi-muted); font-family: ui-monospace, Consolas, monospace; font-size: .68rem; }
 .dz-tag:hover { background: var(--hmi-hover); }
+.dz-tag strong, .dz-tag small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-tag-full { margin-top: .15rem; font-family: ui-monospace, Consolas, monospace; font-size: .72rem; color: var(--hmi-text); overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.dz-rules-summary { display: flex; flex-direction: column; gap: .15rem; }
+.dz-rule-line { display: flex; align-items: center; gap: .4rem; font-family: ui-monospace, Consolas, monospace; font-size: .72rem; overflow-wrap: anywhere; }
+.dz-rule-swatch { flex: none; padding: 0 .3rem; border: 1px solid var(--hmi-border); border-radius: .2rem; font-weight: 700; }
+.dz-rules-table td, .dz-rules-table th { white-space: nowrap; }
+.dz-rules-table input[name="value"], .dz-rules-table input[name="to"] { min-width: 6.5rem; }
+.dz-rules-table select[name="op"] { min-width: 13rem; }
+.dz-rule-preview { display: inline-block; min-width: 5rem; padding: .1rem .5rem; border-radius: .25rem; font-family: ui-monospace, Consolas, monospace; font-weight: 700; text-align: center; }
+.dz-marquee { fill: rgba(47,164,231,.12); stroke: #2fa4e7; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dz-cell-editor { position: fixed; z-index: 1080; padding: 0 .3rem; border-radius: 0; box-shadow: 0 0 0 2px #2fa4e7; }
 
 .dz-side h6 { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--hmi-muted); }
 .dz-fields { display: flex; flex-wrap: wrap; gap: .35rem .5rem; }

@@ -547,10 +547,30 @@ Double-click a selected pipe to add a bend, Alt+click a bend to remove it.
 | Room / zone / wall | fill (or line) colour switches between *ON* and *OFF* colours – e.g. alarm or occupancy |
 | Pipe | animated flow while the tag is ON |
 | Symbol | ON → rotor spins (fan, pump, AC), flame/glow/blink appears, accent colour changes; Tank/Battery show a numeric level between *min* and *max* |
-| PLC value | formatted value with unit; optional low/high alarm limits turn it red |
+| PLC value | formatted value with unit (a name or value too long for the box ends with "…"; hover shows it in full); optional **colour rules** (see below) |
 | Lamp | ON/OFF colour, optional blinking |
 | Level bar | vertical/horizontal bar between min and max |
 | Button | `toggle` (invert BOOL), `set` (write a fixed value), `input` (operator types a value), `momentary` (TRUE while pressed, FALSE on release), `link` |
+| Table | static grid of texts (no tag) – see *Tables* below |
+
+**Value colour rules** – select a PLC value and press *Edit colour rules…* in the
+properties panel. The window shows a table with one rule per row: a condition
+(*between … and …*, `<`, `≤`, `>`, `≥`, *equals*, *not equal*, *contains text*), the
+value or text to compare with, the text colour, an optional background, a frame
+around the value and blinking. The rules are checked from top to bottom and the
+first one that matches wins; when none matches the value keeps its normal colour.
+*Equals* compares numbers as numbers and anything else as text (ignoring case and
+surrounding spaces), so text tags can get a colour per value (e.g. `RUNNING` green,
+`FAULT` red); for a BOOL use `1`/`0` or its *Text when TRUE/FALSE*. Screens made
+with the old single *Alarm limits* (low / high / alarm colour) are converted
+automatically into two rules (`< low` and `> high`, framed).
+
+**Tables** – choose *Table* in the palette (Building section), enter the number of
+rows and columns (and whether the first row is a header) and the table is placed.
+Double-click a cell to type its text (Enter saves, Tab goes to the next cell, Esc
+cancels). Right-click a cell to insert a row above/below, a column left/right, or
+delete the row/column; the table grows or shrinks by one row/column. Colours, font,
+grid lines and alignment are in the properties panel.
 
 Any element can also **open another screen** when clicked (*Click opens screen*) –
 build a site map → building → floor → room drill-down that way. A floor plan can
@@ -561,8 +581,11 @@ proportions), Del, Ctrl+Z/Ctrl+Y, Ctrl+C/Ctrl+X/Ctrl+V, Ctrl+D, Ctrl+A, arrows
 (Shift ×10), R rotate 90°, `[` `]` order, Alt disables snapping, Ctrl+wheel zoom,
 Ctrl+S save. **Live** shows real PLC values while you edit.
 
-* **Several objects at once** – Ctrl+click or Shift+click objects (or rows in the
-  *Layers* list) to add/remove them, Ctrl+A selects everything. Dragging, arrows,
+* **Several objects at once** – drag a frame with the mouse starting on an empty
+  spot (or on a locked object, e.g. a room or floor plan used as background): every
+  unlocked object completely inside the frame is selected. Shift/Ctrl+drag adds to the
+  current selection (and works starting anywhere). Ctrl+click or Shift+click objects (or
+  rows in the *Layers* list) to add/remove them, Ctrl+A selects everything. Dragging, arrows,
   Delete, copy, duplicate, order, rotate, lock and the visibility settings then apply
   to all selected objects.
 * **Right-click menu** – on an object: Cut, Copy, Paste here, Duplicate, Delete,

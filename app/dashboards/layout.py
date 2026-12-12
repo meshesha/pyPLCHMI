@@ -48,8 +48,16 @@ VIS_MODES = ("always", "hidden", "tag")
 #: Visibility conditions on the ``visPoint`` tag (``on``/``off`` need no value).
 VIS_OPS = ("on", "off", "eq", "ne", "gt", "ge", "lt", "le")
 
+#: Conditions of the colour rules of a value display (``colorRules``).  The
+#: first five compare numbers; ``eq``/``ne``/``contains`` also compare text.
+RULE_OPS = ("between", "lt", "le", "gt", "ge", "eq", "ne", "contains")
+NUMERIC_RULE_OPS = ("between", "lt", "le", "gt", "ge")
+MAX_RULES = 50
+
 MAX_ELEMENTS = 2000
 MAX_POINTS = 500
+#: Size limits of a table element.
+MAX_TABLE_ROWS, MAX_TABLE_COLS, MAX_CELL_TEXT = 100, 50, 500
 COORD_MIN, COORD_MAX = -20000.0, 20000.0
 
 _COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
@@ -201,10 +209,12 @@ ELEMENT_SPECS: dict[str, dict] = {
     "image": {**_COMMON, "asset": _ref("asset"), "fit": _choice(("contain", "stretch", "cover"), "contain")},
     "symbol": {**_COMMON, **_LABEL, "symbol": _choice(SYMBOL_KEYS, "fan"), "color": _color("#cfd8e3"),
                "min": _num(-1e12, 1e12, 0), "max": _num(-1e12, 1e12, 100), **_STATE},
+    # ``colorRules``: text colour / background by value (ranges or texts); see :func:`_clean_rules`.
+    # Older screens had one alarm range (``lo``, ``hi``, ``alarmColor``); :func:`sanitize_element` converts it.
     "value": {**_COMMON, "point": _ref("point"), "prefix": _str(100), "color": _color("#e6edf3"),
               "size": _num(4, 400, 22), "bold": _bool(True), "bg": _color("#0d1015"),
               "border": _color("#2b3440"), "align": _choice(("start", "middle", "end"), "middle"),
-              "lo": _opt_num(), "hi": _opt_num(), "alarmColor": _color("#e74c3c")},
+              "colorRules": ("rules", None)},
     "lamp": {**_STATE, **_COMMON, "blink": _bool(), "stroke": _color("#0d1015")},
     "button": {**_COMMON, "text": _str(100, "Button"), "point": _ref("point"),
                "action": _choice(BUTTON_ACTIONS, "toggle"), "value": _str(100, "1"), "confirm": _bool(True),
@@ -217,6 +227,13 @@ ELEMENT_SPECS: dict[str, dict] = {
              "icon": ("icon", "help"), "iconStyle": _choice(("outline", "filled"), "outline"),
              "color": _color("#cfd8e3"), "strokeWidth": _num(0.25, 4, 2), "blink": _bool(),
              "point": _ref("point"), "onColor": _color("#2ecc71"), "offColor": _color("#cfd8e3")},
+    # Static table; ``cells`` is a rows x cols list of strings (see :func:`_clean_cells`).
+    "table": {**_COMMON, "rows": _num(1, MAX_TABLE_ROWS, 3), "cols": _num(1, MAX_TABLE_COLS, 3),
+              "cells": ("cells", None), "header": _bool(True), "size": _num(4, 200, 14),
+              "color": _color("#e6edf3"), "headerColor": _color("#ffffff"), "bg": _color("#0d1015"),
+              "headerBg": _color("#2b3440"), "border": _color("#5b6b7d"), "borderWidth": _num(0, 20, 1),
+              "bold": _bool(), "align": _choice(("start", "middle", "end"), "start"),
+              "font": _choice(("sans", "mono", "serif"), "sans")},
 }
 
 CANVAS_SPEC = {
@@ -302,7 +319,9 @@ def _clean_value(spec: tuple, value, refs: dict):
             number = float(value)
         except (TypeError, ValueError):
             return default
-        return None if number != number else round(number, 6)
+        if number != number or number in (float("inf"), float("-inf")):  # NaN / inf are not valid JSON
+            return None
+        return round(number, 6)
     if kind == "str":
         return str(value)[: spec[2]]
     if kind == "color":
@@ -322,6 +341,10 @@ def _clean_value(spec: tuple, value, refs: dict):
         return ident if ident in refs.get(spec[2], set()) else None
     if kind == "points":
         return _clean_points(value)
+    if kind == "rules":
+        return _clean_rules(value)
+    if kind == "cells":
+        return value  # shaped by sanitize_element once rows/cols are known
     if kind == "icon":
         name = str(value).strip().lower()[:80]
         return name if _ICON_RE.match(name) else default
@@ -351,6 +374,81 @@ def _clean_points(value) -> list | None:
             return None
         cleaned.append([round(min(max(x, COORD_MIN), COORD_MAX), 2), round(min(max(y, COORD_MIN), COORD_MAX), 2)])
     return cleaned
+
+
+def _clean_rules(value) -> list:
+    """Validate the colour rules of a value display.
+
+    Each rule is ``{"op", "value", "to", "color", "bg", "frame", "blink"}``:
+    numeric conditions (:data:`NUMERIC_RULE_OPS`) keep numbers (``between``
+    needs at least one of ``value``/``to``; a missing one is open-ended), the
+    others keep text.  Unusable rules are dropped.
+
+    Args:
+        value: Raw list from the client.
+
+    Returns:
+        Up to :data:`MAX_RULES` cleaned rules (first match wins at run time).
+    """
+    if not isinstance(value, list):
+        return []
+    rules = []
+    for raw in value[:MAX_RULES]:
+        if not isinstance(raw, dict) or raw.get("op") not in RULE_OPS:
+            continue
+        op = raw["op"]
+        rule = {"op": op}
+        if op in NUMERIC_RULE_OPS:
+            rule["value"] = _clean_value(_opt_num(), raw.get("value") if raw.get("value") != "" else None, {})
+            rule["to"] = _clean_value(_opt_num(), raw.get("to") if raw.get("to") != "" else None, {}) if op == "between" else None
+            if rule["value"] is None and rule["to"] is None:
+                continue
+        else:
+            rule["value"] = _clean_value(_str(100), raw.get("value"), {})
+            rule["to"] = None
+        rule["color"] = _clean_value(_color("#e74c3c"), raw.get("color"), {})
+        rule["bg"] = _clean_value(_color("none"), raw.get("bg"), {})
+        rule["frame"] = _clean_value(_bool(), raw.get("frame"), {})
+        rule["blink"] = _clean_value(_bool(), raw.get("blink"), {})
+        rules.append(rule)
+    return rules
+
+
+def _legacy_rules(raw: dict) -> list:
+    """Colour rules equivalent to the single alarm range of older value displays.
+
+    Args:
+        raw: Element dict with ``lo`` / ``hi`` / ``alarmColor``.
+
+    Returns:
+        Raw rules (``value < lo`` and ``value > hi``, coloured and framed).
+    """
+    color = raw.get("alarmColor") or "#e74c3c"
+    rules = []
+    for key, op in (("lo", "lt"), ("hi", "gt")):
+        if raw.get(key) not in (None, ""):
+            rules.append({"op": op, "value": raw[key], "color": color, "bg": "none", "frame": True, "blink": False})
+    return rules
+
+
+def _clean_cells(value, rows: int, cols: int) -> list:
+    """Shape the cell texts of a table to ``rows`` x ``cols`` strings.
+
+    Args:
+        value: Raw list of rows from the client.
+        rows: Number of rows.
+        cols: Number of columns.
+
+    Returns:
+        A list of ``rows`` lists of ``cols`` strings (missing cells are empty).
+    """
+    src = value if isinstance(value, list) else []
+    out = []
+    for r in range(rows):
+        row = src[r] if r < len(src) and isinstance(src[r], list) else []
+        out.append([str(row[c])[:MAX_CELL_TEXT] if c < len(row) and row[c] is not None
+                    and not isinstance(row[c], (dict, list)) else "" for c in range(cols)])
+    return out
 
 
 def _bbox(points: list) -> tuple:
@@ -385,8 +483,13 @@ def sanitize_element(raw: dict, refs: dict) -> dict | None:
         return None
     el = {"id": raw.get("id") if isinstance(raw.get("id"), str) and _ID_RE.match(raw.get("id")) else None,
           "type": etype}
+    if etype == "value" and not isinstance(raw.get("colorRules"), list):
+        raw = {**raw, "colorRules": _legacy_rules(raw)}
     for prop, prop_spec in spec.items():
         el[prop] = _clean_value(prop_spec, raw.get(prop), refs)
+    if etype == "table":
+        el["rows"], el["cols"] = int(el["rows"]), int(el["cols"])
+        el["cells"] = _clean_cells(el["cells"], el["rows"], el["cols"])
     if etype in ("line", "pipe"):
         if el["points"] is None:
             return None

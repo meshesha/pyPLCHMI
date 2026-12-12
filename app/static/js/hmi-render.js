@@ -116,6 +116,140 @@
     return (e.prefix || "") + (ctx.designer ? "⟨" + p.label + "⟩" : "—");
   }
 
+  /** Average advance of one monospace character, in font-size units (Consolas 0.55, SF Mono/Menlo 0.6). */
+  const MONO_CHAR = 0.6;
+
+  /**
+   * Shorten a text so that it fits in a value box (monospace font) and end it with "…".
+   * The full text stays available in the element's tooltip.
+   * @param {string} text Text.
+   * @param {Object} e Value element (w, size).
+   * @returns {string}
+   */
+  function fitValueText(text, e) {
+    const s = String(text);
+    const room = Math.max(0, (e.w || 0) - 16);  // 8 units of padding on each side
+    const max = Math.floor(room / ((e.size || 16) * MONO_CHAR));
+    const chars = Array.from(s);  // count code points, not UTF-16 units
+    if (chars.length <= max) return s;
+    return max <= 1 ? "…" : chars.slice(0, max - 1).join("") + "…";
+  }
+
+  /** Comparison operators of the value colour rules (``colorRules``) that need a number. */
+  const NUMERIC_RULE_OPS = new Set(["between", "lt", "le", "gt", "ge"]);
+  const TRUE_WORDS = ["1", "true", "on", "yes"], FALSE_WORDS = ["0", "false", "off", "no"];
+
+  /**
+   * Colour rules of a value element.  Screens saved before the rule table had
+   * one alarm range (``lo`` / ``hi`` / ``alarmColor``); it is read as two rules.
+   * @param {Object} e Value element.
+   * @returns {Array<Object>} Rules {op, value, to, color, bg, frame, blink}; the first match wins.
+   */
+  function colorRules(e) {
+    if (Array.isArray(e.colorRules)) return e.colorRules;
+    const rules = [];
+    const color = e.alarmColor || "#e74c3c";
+    if (e.lo !== null && e.lo !== undefined && e.lo !== "") rules.push({ op: "lt", value: Number(e.lo), color: color, bg: "none", frame: true, blink: false });
+    if (e.hi !== null && e.hi !== undefined && e.hi !== "") rules.push({ op: "gt", value: Number(e.hi), color: color, bg: "none", frame: true, blink: false });
+    return rules;
+  }
+
+  /**
+   * Tell whether a live value satisfies one colour rule.
+   * Numeric conditions use the tag value as a number; "=", "≠" and "contains"
+   * compare numbers as numbers and anything else as text (trimmed, ignoring
+   * case – the raw value or the displayed text, e.g. a BOOL's "Text when TRUE").
+   * @param {Object} r Rule.
+   * @param {{value:*, display:string}} v Live value.
+   * @returns {boolean}
+   */
+  function ruleMatches(r, v) {
+    const val = v.value;
+    if (val === null || val === undefined) return false;
+    if (NUMERIC_RULE_OPS.has(r.op)) {
+      const n = typeof val === "boolean" ? (val ? 1 : 0) : typeof val === "number" ? val : parseFloat(val);
+      if (Number.isNaN(n)) return false;
+      const a = r.value === null || r.value === undefined || r.value === "" ? NaN : Number(r.value);
+      if (r.op === "between") {
+        const b = r.to === null || r.to === undefined || r.to === "" ? NaN : Number(r.to);
+        if (Number.isNaN(a) && Number.isNaN(b)) return false;
+        const lo = Number.isNaN(a) ? -Infinity : Number.isNaN(b) ? a : Math.min(a, b);
+        const hi = Number.isNaN(b) ? Infinity : Number.isNaN(a) ? b : Math.max(a, b);
+        return n >= lo && n <= hi;
+      }
+      if (Number.isNaN(a)) return false;
+      return { lt: n < a, le: n <= a, gt: n > a, ge: n >= a }[r.op];
+    }
+    const want = String(r.value === null || r.value === undefined ? "" : r.value).trim().toLowerCase();
+    const shown = String(v.display === undefined || v.display === null ? "" : v.display).trim().toLowerCase();
+    let eq;
+    if (typeof val === "number") {
+      const b = want === "" ? NaN : Number(want);
+      eq = (!Number.isNaN(b) && Math.abs(val - b) <= 1e-9 * Math.max(1, Math.abs(b))) || shown === want;
+    } else if (typeof val === "boolean") {
+      eq = (TRUE_WORDS.includes(want) && val) || (FALSE_WORDS.includes(want) && !val) || shown === want;
+    } else {
+      eq = String(val).trim().toLowerCase() === want || shown === want;
+    }
+    if (r.op === "eq") return eq;
+    if (r.op === "ne") return !eq;
+    if (r.op === "contains") {
+      if (want === "") return false;
+      return String(val).toLowerCase().includes(want) || shown.includes(want);
+    }
+    return false;
+  }
+
+  /**
+   * First colour rule matching a value.
+   * @param {Object} e Value element.
+   * @param {Object} v Live value.
+   * @returns {?Object} The rule, or null.
+   */
+  function matchColorRule(e, v) {
+    return colorRules(e).find((r) => ruleMatches(r, v)) || null;
+  }
+
+  /**
+   * Draw the cells of a table element.
+   * @param {Element} g Element group.
+   * @param {Object} e Table element {rows, cols, cells, header, …}.
+   */
+  function drawTable(g, e) {
+    const rows = Math.max(1, e.rows || 1), cols = Math.max(1, e.cols || 1);
+    const cw = e.w / cols, rh = e.h / rows;
+    const bw = e.borderWidth === undefined ? 1 : e.borderWidth;
+    svgEl("rect", { class: "hmi-table-bg", width: e.w, height: e.h, fill: paint(e.bg) }, g);
+    if (e.header) svgEl("rect", { class: "hmi-table-head", width: e.w, height: rh, fill: paint(e.headerBg) }, g);
+    const size = e.size || 14;
+    const cells = Array.isArray(e.cells) ? e.cells : [];
+    const anchor = e.align || "start";
+    const maxChars = Math.max(1, Math.floor((cw - 8) / (size * 0.55)));
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const raw = cells[r] && cells[r][c] !== undefined && cells[r][c] !== null ? String(cells[r][c]) : "";
+        if (!raw) continue;
+        const chars = Array.from(raw.replace(/\n/g, " "));
+        const text = chars.length > maxChars ? chars.slice(0, Math.max(1, maxChars - 1)).join("") + "…" : chars.join("");
+        const x = anchor === "middle" ? c * cw + cw / 2 : anchor === "end" ? (c + 1) * cw - 4 : c * cw + 4;
+        const head = e.header && r === 0;
+        const t = addText(g, text, { x: x, y: r * rh + rh / 2, size: size, color: head ? (e.headerColor || e.color) : e.color,
+          anchor: anchor, bold: head || !!e.bold, font: e.font || "sans", baseline: "central" });
+        t.classList.add("hmi-table-text");
+        t.dataset.row = r;
+        t.dataset.col = c;
+        if (text !== raw) svgEl("title", {}, t).textContent = raw;
+      }
+    }
+    if (bw > 0 && e.border !== "none") {
+      const d = [];
+      for (let c = 1; c < cols; c++) d.push("M" + c * cw + " 0V" + e.h);
+      for (let r = 1; r < rows; r++) d.push("M0 " + r * rh + "H" + e.w);
+      if (d.length) svgEl("path", { class: "hmi-table-grid", d: d.join(""), fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
+      svgEl("rect", { class: "hmi-table-frame", width: e.w, height: e.h, fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
+    }
+  }
+
   const ICON_SHAPES = new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"]);
 
   /** Element type → function(group, element, ctx) drawing it in local coordinates. */
@@ -168,8 +302,11 @@
     value(g, e, ctx) {
       svgEl("rect", { class: "hmi-value-box", width: e.w, height: e.h, rx: 4, fill: paint(e.bg), stroke: paint(e.border), "stroke-width": 1.5 }, g);
       const x = e.align === "middle" ? e.w / 2 : e.align === "end" ? e.w - 8 : 8;
-      const t = addText(g, valuePlaceholder(e, ctx), { x: x, y: e.h / 2, size: e.size, color: e.color, anchor: e.align, bold: e.bold, font: "mono", baseline: "central" });
+      const t = addText(g, fitValueText(valuePlaceholder(e, ctx), e), { x: x, y: e.h / 2, size: e.size, color: e.color, anchor: e.align, bold: e.bold, font: "mono", baseline: "central" });
       t.classList.add("hmi-value-text");
+    },
+    table(g, e) {
+      drawTable(g, e);
     },
     lamp(g, e) {
       svgEl("ellipse", { class: "hmi-lamp-shape", cx: e.w / 2, cy: e.h / 2, rx: e.w / 2, ry: e.h / 2, fill: paint(e.offColor), stroke: paint(e.stroke), "stroke-width": 2 }, g);
@@ -333,10 +470,14 @@
         }
         case "value": {
           const t = g.querySelector(".hmi-value-text");
-          t.textContent = (e.prefix || "") + (bad ? "ERR" : v.display);
-          const alarm = typeof v.value === "number" && ((e.lo !== null && e.lo !== undefined && v.value < e.lo) || (e.hi !== null && e.hi !== undefined && v.value > e.hi));
-          t.setAttribute("fill", paint(alarm ? e.alarmColor : e.color));
-          g.classList.toggle("hmi-alarm", !!alarm);
+          t.textContent = fitValueText((e.prefix || "") + (bad ? "ERR" : v.display), e);
+          const rule = bad ? null : matchColorRule(e, v);
+          t.setAttribute("fill", paint(rule && rule.color ? rule.color : e.color));
+          const boxBg = g.querySelector(".hmi-value-box");
+          if (boxBg) boxBg.setAttribute("fill", paint(rule && rule.bg && rule.bg !== "none" ? rule.bg : e.bg));
+          g.classList.toggle("hmi-alarm", !!(rule && rule.frame));
+          if (rule && rule.frame) g.style.setProperty("--hmi-frame", paint(rule.color || "#e74c3c"));
+          g.classList.toggle("hmi-blink-el", !!(rule && rule.blink));
           break;
         }
         case "lamp":
@@ -397,5 +538,6 @@
     }
   }
 
-  window.HMIRender = { renderLayout, createNode, applyValues, urlFor, svgEl, isOn, isVisible, paint };
+  window.HMIRender = { renderLayout, createNode, applyValues, urlFor, svgEl, isOn, isVisible, paint,
+    colorRules, ruleMatches, matchColorRule, fitValueText };
 })();

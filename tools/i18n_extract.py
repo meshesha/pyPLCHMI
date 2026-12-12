@@ -47,7 +47,7 @@ TEMPLATE_MACRO_RES = [
 JS_CALL_RE = re.compile(r"(?<![\w.])T\(\s*" + _STR)
 # hmi-designer.js: texts translated where they are displayed
 JS_PATTERNS = [
-    re.compile(r'\[\s*"\w+",\s*"(?:num|optnum|text|textarea|check|color|colorNone|select|symbol|point|dashboard|faceplate|asset|range)",\s*'
+    re.compile(r'\[\s*"\w+",\s*"(?:num|optnum|text|textarea|check|color|colorNone|select|symbol|point|dashboard|faceplate|asset|range|rules)",\s*'
                + _STR),                                           # property field labels
     re.compile(r'\[\s*"-",\s*' + _STR + r"\s*\]"),                # property section headers
     re.compile(r"\b(?:label|section):\s*" + _STR),                # palette items
@@ -56,7 +56,7 @@ JS_PATTERNS = [
     re.compile(r'\[\s*"\w+",\s*' + _STR + r"\s*\]"),              # [value, label] option pairs
     re.compile(r"\[\s*" + _STR + r",\s*\"(?:Ctrl\+\w|Shift\+[\]\[]|Del|R|\]|\[|)\""),  # context menu
     re.compile(r"\?\s*" + _STR + r"\s*:\s*" + _STR + r",\s*\"\""),  # menu: allLocked ? "Unlock" : "Lock", ""
-    re.compile(r"\b(?:rect|ellipse|line|pipe|text|image|symbol|value|lamp|button|bar|icon):\s*" + _STR),  # TYPE_NAMES
+    re.compile(r"\b(?:rect|ellipse|line|pipe|text|image|symbol|value|lamp|button|bar|icon|table):\s*" + _STR),  # TYPE_NAMES
     re.compile(r'"select",\s*"[^"]+",\s*\[([^\]]*)\]'),           # plain select option lists
 ]
 SYMBOL_RE = re.compile(r'name:\s*' + _STR + r',\s*category:\s*' + _STR)

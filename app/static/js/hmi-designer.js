@@ -11,7 +11,9 @@
  *   - upload images (button or drop files on the canvas), create PLC tags inline
  *     or pick existing ones from the tag table (static/js/tag_picker.js);
  *   - Tabler icons (pytablericons) searched in the "Icons" palette;
- *   - multi-selection (Ctrl/Shift+click, Ctrl+A), right-click context menu,
+ *   - multi-selection (rubber-band frame, Ctrl/Shift+click, Ctrl+A), right-click context menu,
+ *   - colour rules of value displays (table in a pop-up window, ranges and texts),
+ *   - table elements (rows/columns chosen on insert, edited in place and by right-click),
  *     cut/copy/paste also between screens (clipboard kept in localStorage);
  *   - visibility rules per element (always / hidden / by tag);
  *   - export of the drawing as a standalone SVG file (with the screen data
@@ -365,9 +367,10 @@
     wall: { label: "Wall (draw)", icon: "bi-slash-lg", section: "Building", tool: "line" },
     text: { label: "Text", icon: "bi-fonts", section: "Building",
       make: (x, y) => box("text", x, y, 200, 40, { text: T("Text"), color: "#e6edf3", size: 20, bold: false, italic: false, align: "start", font: "sans", bg: "none" }) },
+    table: { label: "Table", icon: "bi-table", section: "Building", dialog: openTableModal },
     pipe: { label: "Pipe (draw)", icon: "bi-bezier2", section: "Piping", tool: "pipe" },
     value: { label: "PLC value", icon: "bi-123", section: "PLC controls",
-      make: (x, y) => box("value", x, y, 160, 44, { point: null, prefix: "", color: "#e6edf3", size: 22, bold: true, bg: "#0d1015", border: "#2b3440", align: "middle", lo: null, hi: null, alarmColor: "#e74c3c" }) },
+      make: (x, y) => box("value", x, y, 160, 44, { point: null, prefix: "", color: "#e6edf3", size: 22, bold: true, bg: "#0d1015", border: "#2b3440", align: "middle", colorRules: [] }) },
     lamp: { label: "Lamp", icon: "bi-circle-fill", section: "PLC controls",
       make: (x, y) => box("lamp", x, y, 36, 36, { point: null, onColor: "#2ecc71", offColor: "#3a434f", blink: false, stroke: "#0d1015" }) },
     button: { label: "Button", icon: "bi-hand-index", section: "PLC controls",
@@ -554,6 +557,7 @@
     if (!item) return;
     if (item.tool) { startTool(item.tool); return; }
     const p = at || viewCenter();
+    if (item.dialog) { item.dialog(p); return; }
     addElement(item.make(p.x, p.y));
   }
 
@@ -657,7 +661,7 @@
     Object.values(data.points).forEach((p) => {
       const row = document.createElement("div");
       row.className = "dz-tag";
-      row.title = T("Drag onto the canvas to show this tag");
+      row.title = p.label + "\n" + T("Drag onto the canvas to show this tag");
       const name = document.createElement("strong");
       name.textContent = p.label;
       const addr = document.createElement("small");
@@ -959,9 +963,10 @@
       return;
     }
     const g = ev.target.closest(".hmi-el");
-    if (g) {
-      const id = g.dataset.id;
-      if (ev.ctrlKey || ev.metaKey || ev.shiftKey) { select(id, true); return; }
+    const hit = g ? find(g.dataset.id) : null;
+    const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+    if (hit && !hit.locked && !additive) {
+      const id = hit.id;
       if (state.selection.includes(id)) { state.selected = id; renderProps(); drawSelection(); }
       else select(id);
       const movable = selectedEls().filter((el) => !el.locked);
@@ -971,7 +976,12 @@
       }
       return;
     }
-    select(null);
+    // Rubber-band selection: drag on an empty spot, on a locked element (e.g. a room
+    // or a floor plan drawn under the equipment) or anywhere with Shift/Ctrl.
+    // A plain click (no drag) keeps the old behaviour: select / toggle / clear.
+    state.drag = { mode: "marquee", start: p, client: { x: ev.clientX, y: ev.clientY }, additive: additive,
+      hit: hit ? hit.id : null, base: additive ? state.selection.slice() : [], moved: false };
+    svg.setPointerCapture(ev.pointerId);
   });
 
   svg.addEventListener("pointermove", (ev) => {
@@ -980,6 +990,7 @@
     if (state.tool) { updatePreview(drawPoint(p, ev)); return; }
     const d = state.drag;
     if (!d) return;
+    if (d.mode === "marquee") { updateMarquee(d, p, ev); return; }
     const dx = p.x - d.start.x, dy = p.y - d.start.y;
     if (d.mode === "move") {
       // Move every selected element by the snapped offset of the primary one.
@@ -1009,17 +1020,99 @@
 
   /** End a drag and record it in the history. */
   function endDrag() {
-    if (!state.drag) return;
-    const before = state.drag.before;
+    const d = state.drag;
+    if (!d) return;
     state.drag = null;
-    commit(before);
+    if (d.mode === "marquee") { finishMarquee(d); return; }
+    commit(d.before);
     renderProps();
+  }
+
+  // ---------------------------------------------------------------------
+  // Rubber-band (frame) selection
+  // ---------------------------------------------------------------------
+  let marqueeRect = null;
+
+  /**
+   * Bounding box of an element in canvas coordinates (rotation included).
+   * @param {Object} e Element.
+   * @returns {{x1:number, y1:number, x2:number, y2:number}}
+   */
+  function elementBounds(e) {
+    if (isPoly(e)) {
+      const xs = e.points.map((pt) => pt[0]), ys = e.points.map((pt) => pt[1]);
+      return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
+    }
+    if (!e.rot) return { x1: e.x, y1: e.y, x2: e.x + e.w, y2: e.y + e.h };
+    const a = e.rot * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const cx = e.w / 2, cy = e.h / 2;
+    const pts = [[0, 0], [e.w, 0], [0, e.h], [e.w, e.h]].map(([lx, ly]) => [
+      e.x + cx + (lx - cx) * cos - (ly - cy) * sin, e.y + cy + (lx - cx) * sin + (ly - cy) * cos]);
+    const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+    return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
+  }
+
+  /**
+   * Ids of the unlocked elements lying completely inside a canvas rectangle.
+   * Locked elements (backgrounds, rooms…) are left out so they are not moved or deleted by accident.
+   * @param {{x1:number, y1:number, x2:number, y2:number}} r Rectangle.
+   * @returns {string[]}
+   */
+  function elementsInside(r) {
+    return state.layout.elements.filter((e) => {
+      if (e.locked) return false;
+      const b = elementBounds(e);
+      return b.x1 >= r.x1 && b.y1 >= r.y1 && b.x2 <= r.x2 && b.y2 <= r.y2;
+    }).map((e) => e.id);
+  }
+
+  /**
+   * Follow the pointer while dragging a selection frame; the selection is updated live.
+   * @param {Object} d Drag state.
+   * @param {{x:number,y:number}} p Pointer position (canvas).
+   * @param {PointerEvent} ev Event.
+   */
+  function updateMarquee(d, p, ev) {
+    if (!d.moved && Math.hypot(ev.clientX - d.client.x, ev.clientY - d.client.y) < 4) return;
+    d.moved = true;
+    const r = { x1: Math.min(d.start.x, p.x), y1: Math.min(d.start.y, p.y), x2: Math.max(d.start.x, p.x), y2: Math.max(d.start.y, p.y) };
+    if (!marqueeRect) marqueeRect = R.svgEl("rect", { class: "dz-marquee" }, svg);
+    marqueeRect.setAttribute("x", r.x1);
+    marqueeRect.setAttribute("y", r.y1);
+    marqueeRect.setAttribute("width", r.x2 - r.x1);
+    marqueeRect.setAttribute("height", r.y2 - r.y1);
+    marqueeRect.setAttribute("stroke-width", 1);
+    const ids = elementsInside(r);
+    state.selection = d.base.concat(ids.filter((id) => !d.base.includes(id)));
+    state.selected = state.selection[state.selection.length - 1] || null;
+    drawSelection();
+  }
+
+  /**
+   * End a selection frame (or treat it as a click when the pointer did not move).
+   * @param {Object} d Drag state.
+   */
+  function finishMarquee(d) {
+    if (marqueeRect) { marqueeRect.remove(); marqueeRect = null; }
+    if (!d.moved) {
+      if (d.hit) select(d.hit, d.additive);
+      else if (!d.additive) select(null);
+      return;
+    }
+    renderProps();
+    renderLayers();
+    if (state.selection.length) status(T("{0} element(s) selected", state.selection.length), "info");
   }
   svg.addEventListener("pointerup", endDrag);
   svg.addEventListener("pointercancel", endDrag);
 
   svg.addEventListener("dblclick", (ev) => {
     if (state.tool) { finishTool(); return; }
+    // (after a click the pointer is captured by the SVG, so look up what is under the pointer)
+    const under = document.elementFromPoint(ev.clientX, ev.clientY);
+    const tg = under && under.closest(".hmi-t-table");
+    const table = tg && find(tg.dataset.id);
+    if (table) { editTableCell(table, tableCellAt(table, toCanvas(ev))); return; }
     const e = state.selected && find(state.selected);
     if (e && isPoly(e) && !e.locked) insertVertex(e, toCanvas(ev));
   });
@@ -1218,6 +1311,7 @@
       if (isPoly(el)) { el.points = el.points.map((p) => [p[0] + dx, p[1] + dy]); updateBBox(el); }
       else { el.x += dx; el.y += dy; }
       el.locked = false;
+      migrateElement(el);
       return el;
     });
     state.layout.elements.push(...copies);
@@ -1362,7 +1456,7 @@
   // ---------------------------------------------------------------------
   /** Display names of the element types (properties panel title, layers list). */
   const TYPE_NAMES = { rect: "Rectangle", ellipse: "Ellipse", line: "Line", pipe: "Pipe", text: "Text", image: "Image",
-    symbol: "Symbol", value: "Value", lamp: "Lamp", button: "Button", bar: "Bar", icon: "Icon" };
+    symbol: "Symbol", value: "Value", lamp: "Lamp", button: "Button", bar: "Bar", icon: "Icon", table: "Table" };
   const GEOM = [["x", "num", "X"], ["y", "num", "Y"], ["w", "num", "Width"], ["h", "num", "Height"], ["rot", "num", "Rotation °"]];
   const LABEL = [["label", "text", "Label"], ["labelPos", "select", "Label position", ["center", "top", "bottom", "none"]],
     ["labelSize", "num", "Label size"], ["labelColor", "color", "Label colour"]];
@@ -1405,7 +1499,7 @@
       ["onColor", "color", "Colour when ON / level"], ["offColor", "color", "Colour when OFF"], ["min", "num", "Level min (tank/battery)"], ["max", "num", "Level max"]],
     value: [...GEOM, ["point", "point", "Tag"], ["prefix", "text", "Prefix text"], ["size", "num", "Font size"], ["color", "color", "Colour"],
       ["bold", "check", "Bold"], ["align", "select", "Align", ["start", "middle", "end"]], ["bg", "colorNone", "Background"], ["border", "colorNone", "Border"],
-      ["-", "Alarm limits (optional)"], ["lo", "optnum", "Low limit"], ["hi", "optnum", "High limit"], ["alarmColor", "color", "Alarm colour"]],
+      ["-", "Value colours (optional)"], ["colorRules", "rules", "Colour rules"]],
     lamp: [...GEOM, ["point", "point", "Tag"], ["onColor", "color", "Colour when ON"], ["offColor", "color", "Colour when OFF"], ["blink", "check", "Blink when ON"], ["stroke", "colorNone", "Border"]],
     button: [...GEOM, ["text", "text", "Caption"], ["action", "select", "Action", data.button_actions], ["point", "point", "Tag to write"],
       ["value", "text", "Value (for 'set')"], ["confirm", "check", "Ask for confirmation"], ["color", "color", "Button colour"], ["textColor", "color", "Text colour"], ["size", "num", "Font size"],
@@ -1415,6 +1509,11 @@
     icon: [...GEOM, ["icon", "text", "Icon name (Tabler)"], ["iconStyle", "select", "Style", ["outline", "filled"]], ["color", "color", "Colour"],
       ["strokeWidth", "num", "Line width"], ...LABEL, STATE_HDR, ["point", "point", "Tag"], ["onColor", "color", "Colour when ON"],
       ["offColor", "color", "Colour when OFF"], ["blink", "check", "Blink when ON"]],
+    table: [...GEOM, ["header", "check", "First row is a header"], ["size", "num", "Font size"], ["font", "select", "Font", ["sans", "mono", "serif"]],
+      ["color", "color", "Text colour"], ["headerColor", "color", "Header text colour"], ["bg", "colorNone", "Background"],
+      ["headerBg", "colorNone", "Header background"], ["border", "colorNone", "Grid lines"], ["borderWidth", "num", "Line width"],
+      ["bold", "check", "Bold"], ["align", "select", "Align", ["start", "middle", "end"]],
+      ["-", "Double-click a cell to edit its text. Right-click a cell to add or remove rows and columns."]],
   };
 
   const CANVAS_FIELDS = [["width", "num", "Width"], ["height", "num", "Height"], ["background", "colorNone", "Background colour"],
@@ -1559,15 +1658,62 @@
           set(input.value ? Number(input.value) : null);
         });
         const p = obj[prop] && data.points[obj[prop]];
+        row.appendChild(input);
+        if (p) {
+          // The list (and the value box on the canvas) may cut long names: show the whole name here.
+          const full = document.createElement("div");
+          full.className = "dz-tag-full";
+          full.textContent = p.label;
+          full.title = p.label + " (" + p.plc + " " + p.address + ")";
+          row.appendChild(full);
+        }
         if (p && obj.type === "button" && !["link", "faceplate"].includes(obj.action) && !p.writable) {
           const warn = document.createElement("div");
           warn.className = "dz-warn";
           warn.textContent = T("This tag is read-only – mark it writable in the tag settings.");
-          row.appendChild(input);
           row.appendChild(warn);
-          return row;
         }
-        break;
+        return row;
+      }
+      case "rules": {
+        input = document.createElement("div");
+        input.className = "dz-rules-summary";
+        const rules = Array.isArray(obj[prop]) ? obj[prop] : [];
+        if (!rules.length) {
+          const none = document.createElement("small");
+          none.className = "text-secondary";
+          none.textContent = T("No rules – the value always uses its colour.");
+          input.appendChild(none);
+        }
+        rules.slice(0, 6).forEach((r) => {
+          const line = document.createElement("div");
+          line.className = "dz-rule-line";
+          const sw = document.createElement("span");
+          sw.className = "dz-rule-swatch";
+          sw.style.color = r.color;
+          sw.style.background = r.bg && r.bg !== "none" ? r.bg : "transparent";
+          sw.textContent = "Aa";
+          const txt = document.createElement("span");
+          txt.textContent = ruleText(r);
+          line.append(sw, txt);
+          input.appendChild(line);
+        });
+        if (rules.length > 6) {
+          const more = document.createElement("small");
+          more.className = "text-secondary";
+          more.textContent = T("… and {0} more", rules.length - 6);
+          input.appendChild(more);
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm btn-outline-primary w-100 mt-1";
+        btn.id = "dz-edit-rules";
+        btn.innerHTML = '<i class="bi bi-palette"></i> ';
+        btn.append(T("Edit colour rules…"));
+        btn.addEventListener("click", () => openRulesModal(obj, (rules2) => { const before = snapshot(); set(rules2); commit(before); }));
+        row.appendChild(input);
+        row.appendChild(btn);
+        return row;
       }
       case "dashboard":
         input = document.createElement("select");
@@ -1622,7 +1768,7 @@
       help.className = "dz-help";
       const strong = document.createElement("strong");
       strong.textContent = T("Shortcuts");
-      help.append(strong, document.createElement("br"), T("Drag items from the left · Del delete · Ctrl+Z / Ctrl+Y undo/redo · Ctrl+C / Ctrl+X / Ctrl+V copy/cut/paste (also into another screen) · Ctrl+D duplicate · Ctrl+A select all · Ctrl/Shift+click multi-select · right-click menu · arrows move (Shift ×10) · R rotate 90° · [ ] order · Shift while resizing keeps proportions · Alt disables snapping · Ctrl+wheel zoom · Ctrl+S save"));
+      help.append(strong, document.createElement("br"), T("Drag items from the left · Del delete · Ctrl+Z / Ctrl+Y undo/redo · Ctrl+C / Ctrl+X / Ctrl+V copy/cut/paste (also into another screen) · Ctrl+D duplicate · Ctrl+A select all · drag a frame on an empty spot to select several (Shift/Ctrl+drag adds) · Ctrl/Shift+click multi-select · right-click menu · arrows move (Shift ×10) · R rotate 90° · [ ] order · Shift while resizing keeps proportions · Alt disables snapping · Ctrl+wheel zoom · Ctrl+S save"));
       propsBox.append(title, body, help);
       return;
     }
@@ -1637,12 +1783,23 @@
       if (isPoly(e) && fd[0] === "rot") return;
       body.appendChild(field(e, fd, (prop) => {
         renderOne(e.id);
-        if (["point", "action", "symbol", "vis", "visOp", "visPoint"].includes(prop)) renderProps();
+        if (["point", "action", "symbol", "vis", "visOp", "visPoint", "colorRules"].includes(prop)) renderProps();
         if (["name", "label", "text"].includes(prop)) renderLayers();
       }));
     });
     const actions = document.createElement("div");
     actions.className = "d-flex flex-wrap gap-1 mt-2";
+    if (e.type === "table") {
+      [["Add row", "bi-plus-lg", () => tableInsert(e, "row", e.rows)], ["Add column", "bi-plus-lg", () => tableInsert(e, "col", e.cols)]].forEach(([label, icon, fn]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-sm btn-outline-secondary";
+        b.innerHTML = '<i class="bi ' + icon + '"></i> ';
+        b.append(T(label));
+        b.addEventListener("click", fn);
+        actions.appendChild(b);
+      });
+    }
     const p = e.point && data.points[e.point];
     if (p) {
       const a = document.createElement("a");
@@ -1680,7 +1837,7 @@
     })));
     const help = document.createElement("div");
     help.className = "dz-help";
-    help.textContent = T("Ctrl/Shift+click adds or removes elements, Ctrl+A selects all. Drag to move them together; right-click for copy, paste, order and delete.");
+    help.textContent = T("Drag a frame around elements on an empty spot (Shift/Ctrl+drag adds to the selection), Ctrl/Shift+click adds or removes elements, Ctrl+A selects all. Drag to move them together; right-click for copy, paste, order and delete.");
     body.appendChild(help);
   }
 
@@ -1688,7 +1845,7 @@
   function renderLayers() {
     layersBox.replaceChildren();
     const icons = { rect: "bi-square", ellipse: "bi-circle", line: "bi-slash-lg", pipe: "bi-bezier2", text: "bi-fonts", image: "bi-image",
-      symbol: "bi-gear-wide-connected", value: "bi-123", lamp: "bi-circle-fill", button: "bi-hand-index", bar: "bi-bar-chart-fill", icon: "bi-stars" };
+      symbol: "bi-gear-wide-connected", value: "bi-123", lamp: "bi-circle-fill", button: "bi-hand-index", bar: "bi-bar-chart-fill", icon: "bi-stars", table: "bi-table" };
     state.layout.elements.slice().reverse().forEach((e) => {
       const row = document.createElement("div");
       row.className = "dz-layer" + (state.selection.includes(e.id) ? " active" : "");
@@ -1710,6 +1867,486 @@
       layersBox.appendChild(row);
     });
     document.getElementById("dz-count").textContent = T("{0} elements", state.layout.elements.length);
+  }
+
+  // ---------------------------------------------------------------------
+  // Value colour rules (table in a pop-up window)
+  // ---------------------------------------------------------------------
+  /** Conditions of a colour rule: [op, label]. */
+  const RULE_OPS = [["between", "between … and …"], ["lt", "< less than"], ["le", "≤ less or equal"], ["gt", "> greater than"],
+    ["ge", "≥ greater or equal"], ["eq", "= equals (number or text)"], ["ne", "≠ not equal"], ["contains", "contains text"]];
+  const NUMERIC_OPS = ["between", "lt", "le", "gt", "ge"];
+  const OP_SIGNS = { lt: "<", le: "≤", gt: ">", ge: "≥", eq: "=", ne: "≠" };
+
+  /**
+   * Short description of a rule for the properties panel.
+   * @param {Object} r Rule.
+   * @returns {string}
+   */
+  function ruleText(r) {
+    const show = (v) => (v === null || v === undefined || v === "" ? "…" : String(v));
+    if (r.op === "between") return show(r.value) + " … " + show(r.to);
+    if (r.op === "contains") return T("contains \"{0}\"", show(r.value));
+    if (NUMERIC_OPS.includes(r.op)) return OP_SIGNS[r.op] + " " + show(r.value);
+    return OP_SIGNS[r.op] + " \"" + show(r.value) + "\"";
+  }
+
+  /** @returns {boolean} true when the element's tag holds text (not a number or BOOL). */
+  function isTextTag(e) {
+    const p = e.point && data.points[e.point];
+    return !!p && !p.is_numeric && !p.is_bool;
+  }
+
+  /**
+   * Convert the single alarm range of older value displays into colour rules.
+   * @param {Object} e Element (changed in place).
+   */
+  function migrateElement(e) {
+    if (e.type !== "value" || Array.isArray(e.colorRules)) return;
+    e.colorRules = R.colorRules(e);
+    delete e.lo; delete e.hi; delete e.alarmColor;
+  }
+
+  let rulesEdit = null;  // {obj, rows, onApply}
+
+  /**
+   * Open the colour rules window of a value display.
+   * @param {Object} obj Value element.
+   * @param {function(Array)} onApply Receives the new rule list.
+   */
+  function openRulesModal(obj, onApply) {
+    rulesEdit = { obj: obj, rows: clone(R.colorRules(obj)), onApply: onApply };
+    const p = obj.point && data.points[obj.point];
+    document.getElementById("rules-tag").textContent = p
+      ? T("Tag: {0} ({1}, {2})", p.label, p.data_type, isTextTag(obj) ? T("text") : p.is_bool ? "BOOL" : T("number"))
+      : T("No tag chosen yet.");
+    document.getElementById("rules-errors").textContent = "";
+    renderRuleRows();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById("rules-modal")).show();
+  }
+
+  /**
+   * A new rule with default colours.
+   * @param {boolean} text Text rule (= value) instead of a range.
+   * @returns {Object}
+   */
+  function newRule(text) {
+    return { op: text ? "eq" : "between", value: "", to: "", color: "#e74c3c", bg: "none", frame: false, blink: false };
+  }
+
+  /** Draw the rows of the rules table. */
+  function renderRuleRows() {
+    const body = document.getElementById("rules-body");
+    body.replaceChildren();
+    const rows = rulesEdit.rows;
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 10;
+      td.className = "text-secondary small";
+      td.textContent = T("No rules yet – add a range or a text value.");
+      tr.appendChild(td);
+      body.appendChild(tr);
+    }
+    rows.forEach((r, i) => body.appendChild(ruleRow(r, i)));
+  }
+
+  /**
+   * One editable row of the rules table.
+   * @param {Object} r Rule (edited in place).
+   * @param {number} i Index.
+   * @returns {HTMLTableRowElement}
+   */
+  function ruleRow(r, i) {
+    const tr = document.createElement("tr");
+    tr.dataset.index = i;
+    const cell = (child) => { const td = document.createElement("td"); if (child) td.append(child); tr.appendChild(td); return td; };
+    cell(document.createTextNode(String(i + 1)));
+    const numeric = NUMERIC_OPS.includes(r.op);
+
+    const op = document.createElement("select");
+    op.className = "form-select form-select-sm";
+    op.name = "op";
+    RULE_OPS.forEach(([v, l]) => op.appendChild(option(v, T(l), r.op === v)));
+    op.addEventListener("change", () => {
+      const wasNumeric = NUMERIC_OPS.includes(r.op);
+      r.op = op.value;
+      if (wasNumeric !== NUMERIC_OPS.includes(r.op) && r.value !== "" && Number.isNaN(Number(r.value))) r.value = "";
+      if (r.op !== "between") r.to = "";
+      renderRuleRows();
+    });
+    cell(op);
+
+    const val = document.createElement("input");
+    val.className = "form-control form-control-sm";
+    val.name = "value";
+    val.type = numeric ? "number" : "text";
+    if (numeric) val.step = "any";
+    val.placeholder = numeric ? (r.op === "between" ? T("from") : "0") : T("text or number");
+    val.value = r.value === null || r.value === undefined ? "" : r.value;
+    val.addEventListener("input", () => { r.value = val.value; preview(); });
+    cell(val);
+
+    const to = document.createElement("input");
+    to.className = "form-control form-control-sm";
+    to.name = "to";
+    to.type = "number";
+    to.step = "any";
+    to.placeholder = r.op === "between" ? T("to") : "";
+    to.disabled = r.op !== "between";
+    to.value = r.to === null || r.to === undefined ? "" : r.to;
+    to.addEventListener("input", () => { r.to = to.value; });
+    cell(to);
+
+    const color = document.createElement("input");
+    color.type = "color";
+    color.name = "color";
+    color.className = "form-control form-control-color form-control-sm";
+    color.value = hex6(r.color, "#e74c3c");
+    color.addEventListener("input", () => { r.color = color.value; preview(); });
+    cell(color);
+
+    const bgWrap = document.createElement("div");
+    bgWrap.className = "d-flex align-items-center gap-1";
+    const bg = document.createElement("input");
+    bg.type = "color";
+    bg.name = "bg";
+    bg.className = "form-control form-control-color form-control-sm";
+    const noBg = !r.bg || r.bg === "none" || r.bg === "transparent";
+    bg.value = hex6(noBg ? obj0().bg : r.bg, "#0d1015");
+    bg.disabled = noBg;
+    const keep = document.createElement("input");
+    keep.type = "checkbox";
+    keep.name = "keepBg";
+    keep.className = "form-check-input";
+    keep.checked = noBg;
+    keep.title = T("Keep the normal background");
+    const keepLabel = document.createElement("small");
+    keepLabel.textContent = T("normal");
+    bg.addEventListener("input", () => { r.bg = bg.value; preview(); });
+    keep.addEventListener("change", () => { bg.disabled = keep.checked; r.bg = keep.checked ? "none" : bg.value; preview(); });
+    bgWrap.append(bg, keep, keepLabel);
+    cell(bgWrap);
+
+    [["frame", "Frame"], ["blink", "Blink"]].forEach(([prop, label]) => {
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.name = prop;
+      cb.className = "form-check-input";
+      cb.checked = !!r[prop];
+      cb.title = T(label);
+      cb.addEventListener("change", () => { r[prop] = cb.checked; preview(); });
+      cell(cb).className = "text-center";
+    });
+
+    const pv = document.createElement("span");
+    pv.className = "dz-rule-preview";
+    cell(pv);
+    function preview() {
+      const e = obj0();
+      pv.textContent = (e.prefix || "") + (r.value === "" || r.value === null || r.value === undefined ? (numeric ? "123" : "abc") : r.value);
+      pv.style.color = r.color;
+      pv.style.background = r.bg && r.bg !== "none" ? r.bg : (e.bg && e.bg !== "none" ? e.bg : "transparent");
+      pv.style.outline = r.frame ? "2px solid " + r.color : "1px solid " + (e.border && e.border !== "none" ? e.border : "transparent");
+      pv.classList.toggle("hmi-blink-el", !!r.blink);
+    }
+    preview();
+
+    const tools = document.createElement("div");
+    tools.className = "btn-group btn-group-sm";
+    [["bi-arrow-up", "Move up", i === 0, () => moveRule(i, -1)], ["bi-arrow-down", "Move down", i === rulesEdit.rows.length - 1, () => moveRule(i, 1)],
+      ["bi-trash", "Delete rule", false, () => { rulesEdit.rows.splice(i, 1); renderRuleRows(); }]].forEach(([icon, label, disabled, fn]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn " + (icon === "bi-trash" ? "btn-outline-danger" : "btn-outline-secondary");
+      b.innerHTML = '<i class="bi ' + icon + '"></i>';
+      b.title = T(label);
+      b.setAttribute("aria-label", T(label));
+      b.disabled = disabled;
+      b.addEventListener("click", fn);
+      tools.appendChild(b);
+    });
+    cell(tools);
+    return tr;
+  }
+
+  /** @returns {Object} The value element whose rules are being edited. */
+  function obj0() {
+    return rulesEdit.obj;
+  }
+
+  /**
+   * Normalise a colour for <input type=color>.
+   * @param {string} c Colour.
+   * @param {string} dflt Fallback.
+   * @returns {string} #rrggbb
+   */
+  function hex6(c, dflt) {
+    if (/^#[0-9a-f]{6}$/i.test(c || "")) return c;
+    if (/^#[0-9a-f]{3}$/i.test(c || "")) return "#" + c.slice(1).split("").map((x) => x + x).join("");
+    if (/^#[0-9a-f]{8}$/i.test(c || "")) return c.slice(0, 7);
+    return dflt;
+  }
+
+  /**
+   * Move a rule up or down (the order decides which rule wins).
+   * @param {number} i Index.
+   * @param {number} delta -1 or +1.
+   */
+  function moveRule(i, delta) {
+    const rows = rulesEdit.rows, j = i + delta;
+    if (j < 0 || j >= rows.length) return;
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+    renderRuleRows();
+  }
+
+  /** Check the rules and hand them to the element. */
+  function submitRules(ev) {
+    ev.preventDefault();
+    const errors = [];
+    const out = rulesEdit.rows.map((r, i) => {
+      const rule = { op: r.op, value: r.value, to: null, color: r.color || "#e74c3c", bg: r.bg || "none", frame: !!r.frame, blink: !!r.blink };
+      if (NUMERIC_OPS.includes(r.op)) {
+        const num = (x) => (x === "" || x === null || x === undefined ? null : Number(x));
+        rule.value = num(r.value);
+        rule.to = r.op === "between" ? num(r.to) : null;
+        if ((rule.value !== null && Number.isNaN(rule.value)) || (rule.to !== null && Number.isNaN(rule.to))) errors.push(T("Rule {0}: enter a number.", i + 1));
+        else if (rule.value === null && rule.to === null) errors.push(T("Rule {0}: enter a number.", i + 1));
+      } else {
+        rule.value = r.value === null || r.value === undefined ? "" : String(r.value);
+      }
+      return rule;
+    });
+    if (errors.length) { document.getElementById("rules-errors").textContent = errors.join(" "); return; }
+    const done = rulesEdit.onApply;
+    bootstrap.Modal.getInstance(document.getElementById("rules-modal")).hide();
+    rulesEdit = null;
+    done(out);
+  }
+
+  document.getElementById("rules-form").addEventListener("submit", submitRules);
+  document.getElementById("rules-add-range").addEventListener("click", () => { rulesEdit.rows.push(newRule(false)); renderRuleRows(); });
+  document.getElementById("rules-add-text").addEventListener("click", () => { rulesEdit.rows.push(newRule(true)); renderRuleRows(); });
+
+  // ---------------------------------------------------------------------
+  // Tables
+  // ---------------------------------------------------------------------
+  const TABLE_MAX_ROWS = 100, TABLE_MAX_COLS = 50;
+  let tableAt = null;
+
+  /**
+   * Ask for the size of a new table, then add it.
+   * @param {{x:number,y:number}} at Canvas position (centre of the table).
+   */
+  function openTableModal(at) {
+    tableAt = at;
+    const form = document.getElementById("table-form");
+    form.reset();
+    document.getElementById("table-errors").textContent = "";
+    const modal = document.getElementById("table-modal");
+    modal.addEventListener("shown.bs.modal", () => form.rows.select(), { once: true });
+    bootstrap.Modal.getOrCreateInstance(modal).show();
+  }
+
+  /**
+   * Create a table element.
+   * @param {number} rows Rows.
+   * @param {number} cols Columns.
+   * @param {boolean} header First row is a header.
+   * @param {number} cx Centre x.
+   * @param {number} cy Centre y.
+   * @returns {Object}
+   */
+  function makeTable(rows, cols, header, cx, cy) {
+    const cells = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (__, c) => (header && r === 0 ? T("Column {0}", c + 1) : "")));
+    return box("table", cx, cy, cols * 110, rows * 32, { rows: rows, cols: cols, cells: cells, header: header, size: 14,
+      color: "#e6edf3", headerColor: "#ffffff", bg: "#0d1015", headerBg: "#2b3440", border: "#5b6b7d", borderWidth: 1,
+      bold: false, align: "start", font: "sans", name: "" });
+  }
+
+  /** Add the table described in the "New table" window. */
+  function submitTable(ev) {
+    ev.preventDefault();
+    const f = ev.target;
+    const rows = parseInt(f.rows.value, 10), cols = parseInt(f.cols.value, 10);
+    if (!(rows >= 1 && rows <= TABLE_MAX_ROWS) || !(cols >= 1 && cols <= TABLE_MAX_COLS)) {
+      document.getElementById("table-errors").textContent = T("Rows: 1 to {0}, columns: 1 to {1}.", TABLE_MAX_ROWS, TABLE_MAX_COLS);
+      return;
+    }
+    bootstrap.Modal.getInstance(document.getElementById("table-modal")).hide();
+    const at = tableAt || viewCenter();
+    addElement(makeTable(rows, cols, f.header.checked, at.x, at.y));
+    status(T("Table added – double-click a cell to edit it, right-click for rows and columns."), "ok");
+  }
+  document.getElementById("table-form").addEventListener("submit", submitTable);
+
+  /**
+   * Make sure a table's cell list has rows x cols strings.
+   * @param {Object} e Table element (changed in place).
+   */
+  function normaliseCells(e) {
+    const cells = Array.isArray(e.cells) ? e.cells : [];
+    e.cells = Array.from({ length: e.rows }, (_, r) => Array.from({ length: e.cols }, (__, c) => {
+      const v = cells[r] && cells[r][c];
+      return v === undefined || v === null ? "" : String(v);
+    }));
+  }
+
+  /**
+   * Cell of a table under a canvas point.
+   * @param {Object} e Table element.
+   * @param {{x:number,y:number}} p Canvas point.
+   * @returns {{row:number, col:number}}
+   */
+  function tableCellAt(e, p) {
+    let lx = p.x - e.x, ly = p.y - e.y;
+    if (e.rot) {
+      const cx = e.w / 2, cy = e.h / 2, a = -e.rot * Math.PI / 180;
+      const dx = lx - cx, dy = ly - cy;
+      lx = cx + dx * Math.cos(a) - dy * Math.sin(a);
+      ly = cy + dx * Math.sin(a) + dy * Math.cos(a);
+    }
+    const col = Math.min(e.cols - 1, Math.max(0, Math.floor(lx / (e.w / e.cols))));
+    const row = Math.min(e.rows - 1, Math.max(0, Math.floor(ly / (e.h / e.rows))));
+    return { row: row, col: col };
+  }
+
+  /**
+   * Insert an empty row or column; the table grows by one row height / column width.
+   * @param {Object} e Table element.
+   * @param {string} kind "row" or "col".
+   * @param {number} index Position of the new row/column.
+   */
+  function tableInsert(e, kind, index) {
+    if (kind === "row" ? e.rows >= TABLE_MAX_ROWS : e.cols >= TABLE_MAX_COLS) {
+      status(T("A table can have at most {0} rows and {1} columns.", TABLE_MAX_ROWS, TABLE_MAX_COLS), "error");
+      return;
+    }
+    const before = snapshot();
+    normaliseCells(e);
+    if (kind === "row") {
+      const rh = e.h / e.rows;
+      e.cells.splice(index, 0, Array(e.cols).fill(""));
+      e.rows += 1;
+      e.h = Math.round((e.h + rh) * 10) / 10;
+    } else {
+      const cw = e.w / e.cols;
+      e.cells.forEach((row) => row.splice(index, 0, ""));
+      e.cols += 1;
+      e.w = Math.round((e.w + cw) * 10) / 10;
+    }
+    renderOne(e.id);
+    commit(before);
+    renderProps();
+  }
+
+  /**
+   * Delete a row or column; the table shrinks accordingly.
+   * @param {Object} e Table element.
+   * @param {string} kind "row" or "col".
+   * @param {number} index Row/column to delete.
+   */
+  function tableRemove(e, kind, index) {
+    if (kind === "row" ? e.rows <= 1 : e.cols <= 1) return;
+    const before = snapshot();
+    normaliseCells(e);
+    if (kind === "row") {
+      const rh = e.h / e.rows;
+      e.cells.splice(index, 1);
+      e.rows -= 1;
+      e.h = Math.max(4, Math.round((e.h - rh) * 10) / 10);
+    } else {
+      const cw = e.w / e.cols;
+      e.cells.forEach((row) => row.splice(index, 1));
+      e.cols -= 1;
+      e.w = Math.max(4, Math.round((e.w - cw) * 10) / 10);
+    }
+    renderOne(e.id);
+    commit(before);
+    renderProps();
+  }
+
+  let cellEditor = null;  // {input, finish}
+
+  /**
+   * Edit the text of a table cell in place (Enter / Tab save, Esc cancels).
+   * @param {Object} e Table element.
+   * @param {{row:number, col:number}} cell Cell.
+   */
+  function editTableCell(e, cell) {
+    if (cellEditor) cellEditor.finish(true);
+    normaliseCells(e);
+    const cw = e.w / e.cols, rh = e.h / e.rows;
+    // Screen rectangle of the cell (bounding box when the table is rotated).
+    const m = svg.getScreenCTM();
+    const a = (e.rot || 0) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const corners = [[0, 0], [cw, 0], [0, rh], [cw, rh]].map(([dx, dy]) => {
+      const lx = cell.col * cw + dx - e.w / 2, ly = cell.row * rh + dy - e.h / 2;
+      const pt = svg.createSVGPoint();
+      pt.x = e.x + e.w / 2 + lx * cos - ly * sin;
+      pt.y = e.y + e.h / 2 + lx * sin + ly * cos;
+      return pt.matrixTransform(m);
+    });
+    const xs = corners.map((q) => q.x), ys = corners.map((q) => q.y);
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "form-control form-control-sm dz-cell-editor";
+    input.maxLength = 500;
+    input.value = e.cells[cell.row][cell.col];
+    input.setAttribute("aria-label", T("Cell text"));
+    Object.assign(input.style, { left: Math.min(...xs) + "px", top: Math.min(...ys) + "px",
+      width: Math.max(80, Math.max(...xs) - Math.min(...xs)) + "px", height: Math.max(24, Math.max(...ys) - Math.min(...ys)) + "px",
+      fontSize: Math.max(10, Math.min(28, (e.size || 14) * pxPerUnit())) + "px" });
+    document.body.appendChild(input);
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      cellEditor = null;
+      input.remove();
+      if (!save || !find(e.id) || input.value === e.cells[cell.row][cell.col]) return;
+      const before = snapshot();
+      e.cells[cell.row][cell.col] = input.value;
+      renderOne(e.id);
+      commit(before);
+    };
+    input.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+      else if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
+      else if (ev.key === "Tab") {
+        ev.preventDefault();
+        finish(true);
+        let i = cell.row * e.cols + cell.col + (ev.shiftKey ? -1 : 1);
+        const n = e.rows * e.cols;
+        i = (i + n) % n;
+        editTableCell(e, { row: Math.floor(i / e.cols), col: i % e.cols });
+      }
+    });
+    input.addEventListener("blur", () => finish(true));
+    cellEditor = { input: input, finish: finish };
+    input.focus();
+    input.select();
+  }
+
+  /**
+   * Context menu entries for a table cell.
+   * @param {Object} e Table element.
+   * @param {{row:number, col:number}} cell Cell under the pointer.
+   * @returns {Array}
+   */
+  function tableMenu(e, cell) {
+    return [
+      ["Edit cell text", "", () => editTableCell(e, cell), false, "bi-pencil"],
+      "-",
+      ["Insert row above", "", () => tableInsert(e, "row", cell.row), e.rows >= TABLE_MAX_ROWS, "bi-arrow-bar-up"],
+      ["Insert row below", "", () => tableInsert(e, "row", cell.row + 1), e.rows >= TABLE_MAX_ROWS, "bi-arrow-bar-down"],
+      ["Insert column left", "", () => tableInsert(e, "col", cell.col), e.cols >= TABLE_MAX_COLS, "bi-arrow-bar-left"],
+      ["Insert column right", "", () => tableInsert(e, "col", cell.col + 1), e.cols >= TABLE_MAX_COLS, "bi-arrow-bar-right"],
+      ["Delete row", "", () => tableRemove(e, "row", cell.row), e.rows <= 1, "bi-dash-square"],
+      ["Delete column", "", () => tableRemove(e, "col", cell.col), e.cols <= 1, "bi-dash-square-dotted"],
+      "-",
+    ];
   }
 
   // ---------------------------------------------------------------------
@@ -1895,13 +2532,15 @@
     const g = ev.target.closest(".hmi-el");
     if (g) {
       if (!state.selection.includes(g.dataset.id)) select(g.dataset.id);
-      openMenu(ev.clientX, ev.clientY, elementMenu(at));
+      const el = find(g.dataset.id);
+      const extra = el && el.type === "table" && state.selection.length === 1 ? tableMenu(el, tableCellAt(el, at)) : [];
+      openMenu(ev.clientX, ev.clientY, extra.concat(elementMenu(at)));
     } else {
       openMenu(ev.clientX, ev.clientY, canvasMenu(at));
     }
   });
   document.addEventListener("pointerdown", (ev) => { if (!menu.contains(ev.target)) closeMenu(); }, true);
-  stage.addEventListener("scroll", closeMenu);
+  stage.addEventListener("scroll", () => { closeMenu(); if (cellEditor) cellEditor.finish(true); });
   window.addEventListener("blur", closeMenu);
 
   // ---------------------------------------------------------------------
@@ -2008,6 +2647,7 @@
   // ---------------------------------------------------------------------
   // Start
   // ---------------------------------------------------------------------
+  state.layout.elements.forEach(migrateElement);
   buildSvg();
   buildPalette();
   renderAll();

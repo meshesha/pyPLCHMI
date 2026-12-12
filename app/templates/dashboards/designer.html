@@ -84,6 +84,68 @@
   </div>
 </div>
 
+<div class="modal fade" id="rules-modal" tabindex="-1" aria-labelledby="rules-modal-title" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <form class="modal-content" id="rules-form" novalidate>
+      <div class="modal-header">
+        <h5 class="modal-title" id="rules-modal-title">{{ _('Value colour rules') }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Close') }}"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-secondary mb-2" id="rules-tag"></p>
+        <p class="small text-secondary mb-2">{{ _('The rules are checked from top to bottom; the first rule that matches the value sets the colours. When no rule matches, the value keeps its normal colour.') }}</p>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle dz-rules-table mb-2">
+            <thead><tr>
+              <th style="width: 2rem">#</th>
+              <th>{{ _('Condition') }}</th>
+              <th>{{ _('Value / text') }}</th>
+              <th>{{ _('To') }}</th>
+              <th>{{ _('Text colour') }}</th>
+              <th>{{ _('Background') }}</th>
+              <th class="text-center" title="{{ _('Draw a frame around the value in the colour of the rule') }}">{{ _('Frame') }}</th>
+              <th class="text-center">{{ _('Blink') }}</th>
+              <th>{{ _('Preview') }}</th>
+              <th style="width: 7rem"></th>
+            </tr></thead>
+            <tbody id="rules-body"></tbody>
+          </table>
+        </div>
+        <div class="d-flex flex-wrap gap-1">
+          <button type="button" class="btn btn-sm btn-outline-primary" id="rules-add-range"><i class="bi bi-plus-lg"></i> {{ _('Add range') }}</button>
+          <button type="button" class="btn btn-sm btn-outline-primary" id="rules-add-text"><i class="bi bi-plus-lg"></i> {{ _('Add text value') }}</button>
+        </div>
+        <div class="small text-danger mt-2" id="rules-errors"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _('Cancel') }}</button>
+        <button type="submit" class="btn btn-primary">{{ _('Apply') }}</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="table-modal" tabindex="-1" aria-labelledby="table-modal-title" aria-hidden="true">
+  <div class="modal-dialog modal-sm">
+    <form class="modal-content" id="table-form" novalidate>
+      <div class="modal-header">
+        <h5 class="modal-title" id="table-modal-title">{{ _('New table') }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Close') }}"></button>
+      </div>
+      <div class="modal-body row g-2">
+        <div class="col-6"><label class="form-label" for="table-form-rows">{{ _('Rows') }}</label><input class="form-control" type="number" name="rows" id="table-form-rows" value="3" min="1" max="100" required></div>
+        <div class="col-6"><label class="form-label" for="table-form-cols">{{ _('Columns') }}</label><input class="form-control" type="number" name="cols" id="table-form-cols" value="3" min="1" max="50" required></div>
+        <div class="col-12 form-check form-switch ms-2"><input class="form-check-input" type="checkbox" name="header" id="table-form-header" checked><label class="form-check-label" for="table-form-header">{{ _('First row is a header') }}</label></div>
+        <div class="col-12 small text-danger" id="table-errors"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _('Cancel') }}</button>
+        <button type="submit" class="btn btn-primary">{{ _('Add table') }}</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 {% include "dashboards/_tag_picker.html" %}
 <script type="application/json" id="designer-data">{{ designer|tojson }}</script>
 {% endblock %}

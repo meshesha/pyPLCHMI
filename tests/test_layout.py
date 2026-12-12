@@ -100,10 +100,52 @@ def test_choices_and_strings():
     assert sym["symbol"] == "fan"
 
 
-def test_optional_numbers():
-    """Alarm limits accept numbers or null."""
-    el = clean([{"type": "value", "lo": "5", "hi": None}])["elements"][0]
-    assert el["lo"] == 5.0 and el["hi"] is None
+def test_legacy_alarm_limits_become_colour_rules():
+    """The old single alarm range (lo / hi / alarmColor) is converted into colour rules."""
+    el = clean([{"type": "value", "lo": "5", "hi": None, "alarmColor": "#00ff00"}])["elements"][0]
+    assert "lo" not in el and "hi" not in el and "alarmColor" not in el
+    assert el["colorRules"] == [{"op": "lt", "value": 5.0, "to": None, "color": "#00ff00", "bg": "none",
+                                 "frame": True, "blink": False}]
+    both = clean([{"type": "value", "lo": 0, "hi": 100}])["elements"][0]["colorRules"]
+    assert [(r["op"], r["value"], r["color"]) for r in both] == [("lt", 0.0, "#e74c3c"), ("gt", 100.0, "#e74c3c")]
+    assert clean([{"type": "value"}])["elements"][0]["colorRules"] == []
+    # An explicit (even empty) rule list wins over leftover limits.
+    assert clean([{"type": "value", "lo": 5, "colorRules": []}])["elements"][0]["colorRules"] == []
+
+
+def test_colour_rules_cleaned():
+    """Rules keep numbers for numeric conditions and text for the others; bad rules are dropped."""
+    rules = clean([{"type": "value", "colorRules": [
+        {"op": "between", "value": "10", "to": "20", "color": "#ff0000", "bg": "#000", "frame": 1, "blink": "yes"},
+        {"op": "between", "value": "", "to": "5"},
+        {"op": "eq", "value": "RUNNING", "color": "javascript:alert(1)"},
+        {"op": "contains", "value": "x" * 300},
+        {"op": "gt"},                      # no number
+        {"op": "gt", "value": "abc"},      # not a number
+        {"op": "gt", "value": float("inf")},
+        {"op": "drop_table"},
+        "junk",
+    ]}])["elements"][0]["colorRules"]
+    assert rules[0] == {"op": "between", "value": 10.0, "to": 20.0, "color": "#ff0000", "bg": "#000",
+                        "frame": True, "blink": True}
+    assert (rules[1]["value"], rules[1]["to"]) == (None, 5.0)
+    assert rules[2]["value"] == "RUNNING" and rules[2]["color"] == "#e74c3c" and rules[2]["bg"] == "none"
+    assert len(rules[3]["value"]) == 100
+    assert len(rules) == 4
+    many = clean([{"type": "value", "colorRules": [{"op": "eq", "value": str(i)} for i in range(80)]}])
+    assert len(many["elements"][0]["colorRules"]) == 50
+
+
+def test_table_cells_shaped():
+    """A table keeps rows x cols cell texts; sizes are limited."""
+    el = clean([{"type": "table", "rows": 2, "cols": 3, "cells": [["a", 1, {"x": 1}, "extra"], "bad"]}])["elements"][0]
+    assert (el["rows"], el["cols"]) == (2, 3)
+    assert el["cells"] == [["a", "1", ""], ["", "", ""]]
+    big = clean([{"type": "table", "rows": 1000, "cols": 1000, "cells": [["y" * 900]]}])["elements"][0]
+    assert (big["rows"], big["cols"]) == (100, 50) and len(big["cells"]) == 100 and len(big["cells"][0]) == 50
+    assert len(big["cells"][0][0]) == 500
+    default = clean([{"type": "table"}])["elements"][0]
+    assert default["cells"] == [["", "", ""]] * 3 and default["header"] is True
 
 
 def test_canvas_cleaned():
