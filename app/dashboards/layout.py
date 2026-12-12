@@ -595,6 +595,7 @@ def remap_points(el: dict, mapping) -> dict:
             el[prop] = mapping(el.get(prop)) if el.get(prop) is not None else None
     if isinstance(el.get("cellTags"), list):
         def cell_copy(cell):
+            """A copy of a cell binding with the new tag id (``None`` = unbind the cell)."""
             new = mapping(cell.get("point")) if isinstance(cell, dict) and cell.get("point") is not None else None
             return {**cell, "point": new} if new is not None else None
 

@@ -1932,6 +1932,7 @@
    * @returns {string}
    */
   function ruleText(r) {
+    /** @returns {string} A rule value for display ("…" when empty). */
     const show = (v) => (v === null || v === undefined || v === "" ? "…" : String(v));
     if (r.op === "between") return show(r.value) + " … " + show(r.to);
     if (r.op === "contains") return T("contains \"{0}\"", show(r.value));
@@ -2008,6 +2009,7 @@
   function ruleRow(r, i) {
     const tr = document.createElement("tr");
     tr.dataset.index = i;
+    /** Append a <td> (with an optional child) to the row. @returns {HTMLTableCellElement} */
     const cell = (child) => { const td = document.createElement("td"); if (child) td.append(child); tr.appendChild(td); return td; };
     cell(document.createTextNode(String(i + 1)));
     const numeric = NUMERIC_OPS.includes(r.op);
@@ -2090,6 +2092,7 @@
     const pv = document.createElement("span");
     pv.className = "dz-rule-preview";
     cell(pv);
+    /** Show the rule's colours on a sample of the value in the Preview column. */
     function preview() {
       const e = obj0();
       pv.textContent = (e.prefix || "") + (r.value === "" || r.value === null || r.value === undefined ? (numeric ? "123" : "abc") : r.value);
@@ -2155,6 +2158,7 @@
     const out = rulesEdit.rows.map((r, i) => {
       const rule = { op: r.op, value: r.value, to: null, color: r.color || "#e74c3c", bg: r.bg || "none", frame: !!r.frame, blink: !!r.blink };
       if (NUMERIC_OPS.includes(r.op)) {
+        /** @returns {?number} The input as a number (null when empty, NaN when invalid). */
         const num = (x) => (x === "" || x === null || x === undefined ? null : Number(x));
         rule.value = num(r.value);
         rule.to = r.op === "between" ? num(r.to) : null;
@@ -2251,6 +2255,7 @@
    * @param {?number[]} cols Column widths (null = keep).
    */
   function setTableSizes(e, rows, cols) {
+    /** @returns {number} A size of at least 4, rounded to 0.1. */
     const round = (v) => Math.round(Math.max(4, v) * 10) / 10;
     if (rows) { e.rowH = rows.map(round); e.h = round(e.rowH.reduce((x, y) => x + y, 0)); }
     if (cols) { e.colW = cols.map(round); e.w = round(e.colW.reduce((x, y) => x + y, 0)); }
@@ -2281,6 +2286,7 @@
    */
   function tableCellAt(e, p) {
     const l = tableLocal(e, p), sz = R.tableSizes(e);
+    /** @returns {number} Index of the row/column whose edges contain v. */
     const index = (edges, v) => { let i = 0; while (i < edges.length - 2 && v >= edges[i + 1]) i++; return i; };
     return { row: index(sz.y, l.y), col: index(sz.x, l.x) };
   }
@@ -2376,6 +2382,7 @@
   function cellRange(e) {
     const c = state.cell;
     if (!c || c.id !== e.id) return null;
+    /** Clamp a row / column index to the table (clampR, clampC). */
     const clampR = (v) => Math.min(e.rows - 1, Math.max(0, v)), clampC = (v) => Math.min(e.cols - 1, Math.max(0, v));
     return { r1: clampR(Math.min(c.r1, c.r2)), r2: clampR(Math.max(c.r1, c.r2)), c1: clampC(Math.min(c.c1, c.c2)), c2: clampC(Math.max(c.c1, c.c2)) };
   }
@@ -2434,6 +2441,7 @@
       prefix: "",
       borderWidth: f.borderWidth === null ? (e.borderWidth === undefined ? 1 : e.borderWidth) : f.borderWidth,
       borderColor: f.borderColor === null ? (e.border && e.border !== "none" ? e.border : "#5b6b7d") : f.borderColor, rowH: Math.round(sz.rows[rg.r1] * 10) / 10, colW: Math.round(sz.cols[rg.c1] * 10) / 10 };
+    /** Call fn(row, col) for every selected cell. */
     const each = (fn) => { for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) fn(r, c); };
     const tagDefs = [["-", "Live value (optional)"], ["point", "point", "Tag shown in the cell"]];
     if (proxy.point) {
@@ -2567,6 +2575,7 @@
       fontSize: Math.max(10, Math.min(28, R.cellFormat(e, cell.row, cell.col).size * pxPerUnit())) + "px" });
     document.body.appendChild(input);
     let done = false;
+    /** Close the cell editor; with save=true store the text (undoable). */
     const finish = (save) => {
       if (done) return;
       done = true;

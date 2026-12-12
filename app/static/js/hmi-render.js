@@ -234,6 +234,7 @@
   function tableSizes(e) {
     const rows = Math.max(1, e.rows || 1), cols = Math.max(1, e.cols || 1);
     const rh = scaleSizes(e.rowH, rows, e.h), cw = scaleSizes(e.colW, cols, e.w);
+    /** @returns {number[]} Start offsets (running sums, n+1 entries). */
     const acc = (arr) => arr.reduce((out, v) => { out.push(out[out.length - 1] + v); return out; }, [0]);
     return { rows: rh, cols: cw, y: acc(rh), x: acc(cw) };
   }
@@ -248,6 +249,7 @@
   function cellFormat(e, r, c) {
     const head = !!e.header && r === 0;
     const own = (Array.isArray(e.cellStyle) && Array.isArray(e.cellStyle[r]) && e.cellStyle[r][c]) || {};
+    /** @returns {*} The cell's own value of k, else dflt. */
     const pick = (k, dflt) => (own[k] === undefined || own[k] === null ? dflt : own[k]);
     return {
       size: pick("size", e.size || 14),
