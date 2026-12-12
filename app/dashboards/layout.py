@@ -462,6 +462,8 @@ CELL_STYLE_SPEC = {
     "align": _choice(("start", "middle", "end"), "start"),
     "bold": _bool(),
     "italic": _bool(),
+    "borderWidth": _num(0, 20, 1),
+    "borderColor": _color("#5b6b7d"),
 }
 
 

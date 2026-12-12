@@ -1466,7 +1466,7 @@
     else if (mod && ev.key.toLowerCase() === "a") { ev.preventDefault(); selectAll(); }
     else if (mod && ev.key.toLowerCase() === "d") { ev.preventDefault(); duplicateSelection(); }
     else if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); removeSelected(); }
-    else if (ev.key === "Escape") { closeMenu(); if (state.tool) cancelTool(); else select(null); }
+    else if (ev.key === "Escape") { closeMenu(); if (state.tool) cancelTool(); else if (state.cell) clearCellSelection(); else select(null); }
     else if (ev.key === "Enter" && state.tool) finishTool();
     else if (ev.key === "ArrowLeft") { ev.preventDefault(); nudge(-step, 0); }
     else if (ev.key === "ArrowRight") { ev.preventDefault(); nudge(step, 0); }
@@ -1805,6 +1805,13 @@
     }
     const def = SYMBOLS[e.symbol];
     title.textContent = e.type === "symbol" && def ? T("Symbol – {0}", T(def.name)) : T(TYPE_NAMES[e.type] || e.type);
+    if (e.type === "table" && cellRange(e)) {
+      // A selected cell shows only its own properties; "Table properties" (or Esc) goes back.
+      title.textContent = T("Table – selected cells");
+      renderCellProps(e, body);
+      propsBox.append(title, body);
+      return;
+    }
     if (e.type === "table") renderCellProps(e, body);
     (FIELDS[e.type] || []).concat(TAIL, visFields(e)).forEach((fd) => {
       if (isPoly(e) && fd[0] === "rot") return;
@@ -2356,7 +2363,15 @@
   /** Cell formatting fields shown for the selected cell(s). */
   const CELL_FIELDS = [["size", "num", "Font size"], ["align", "select", "Align", ["start", "middle", "end"]],
     ["color", "color", "Text colour"], ["bg", "colorNone", "Cell background"], ["bold", "check", "Bold"], ["italic", "check", "Italic"],
+    ["borderWidth", "num", "Cell line width"], ["borderColor", "color", "Cell line colour"],
     ["rowH", "num", "Row height"], ["colW", "num", "Column width"]];
+
+  /** Leave the cell selection and show the properties of the whole table again. */
+  function clearCellSelection() {
+    state.cell = null;
+    drawSelection();
+    renderProps();
+  }
 
   /**
    * Properties of the selected cell(s) of a table (top of the table's properties panel).
@@ -2376,6 +2391,15 @@
     }
     normaliseCells(e);
     const one = rg.r1 === rg.r2 && rg.c1 === rg.c2;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.id = "dz-table-props";
+    back.className = "btn btn-sm btn-outline-primary w-100 mb-1";
+    back.innerHTML = '<i class="bi bi-arrow-left"></i> ';
+    back.append(T("Table properties"));
+    back.title = T("Show the properties of the whole table (Esc)");
+    back.addEventListener("click", clearCellSelection);
+    body.appendChild(back);
     const head = document.createElement("div");
     head.className = "dz-field dz-sep dz-cell-head";
     head.textContent = one ? T("Cell – row {0}, column {1}", rg.r1 + 1, rg.c1 + 1)
@@ -2384,7 +2408,9 @@
     const f = R.cellFormat(e, rg.r1, rg.c1);
     const sz = R.tableSizes(e);
     const proxy = { text: e.cells[rg.r1][rg.c1], size: f.size, align: f.align, color: f.color, bg: f.bg || "none",
-      bold: !!f.bold, italic: !!f.italic, rowH: Math.round(sz.rows[rg.r1] * 10) / 10, colW: Math.round(sz.cols[rg.c1] * 10) / 10 };
+      bold: !!f.bold, italic: !!f.italic,
+      borderWidth: f.borderWidth === null ? (e.borderWidth === undefined ? 1 : e.borderWidth) : f.borderWidth,
+      borderColor: f.borderColor === null ? (e.border && e.border !== "none" ? e.border : "#5b6b7d") : f.borderColor, rowH: Math.round(sz.rows[rg.r1] * 10) / 10, colW: Math.round(sz.cols[rg.c1] * 10) / 10 };
     const each = (fn) => { for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) fn(r, c); };
     const defs = (one ? [["text", "text", "Cell text"]] : []).concat(CELL_FIELDS);
     defs.forEach((fd) => body.appendChild(field(proxy, fd, (prop) => {
@@ -2418,10 +2444,6 @@
       renderProps();
     });
     body.appendChild(clear);
-    const sep = document.createElement("div");
-    sep.className = "dz-field dz-sep";
-    sep.textContent = T("Whole table");
-    body.appendChild(sep);
   }
 
   /**
@@ -2542,15 +2564,20 @@
    * @returns {Array}
    */
   function tableMenu(e, cell) {
+    const fullRows = e.rows >= TABLE_MAX_ROWS, fullCols = e.cols >= TABLE_MAX_COLS;
     return [
       ["Edit cell text", "", () => editTableCell(e, cell), false, "bi-pencil"],
-      "-",
-      ["Insert row above", "", () => tableInsert(e, "row", cell.row), e.rows >= TABLE_MAX_ROWS, "bi-arrow-bar-up"],
-      ["Insert row below", "", () => tableInsert(e, "row", cell.row + 1), e.rows >= TABLE_MAX_ROWS, "bi-arrow-bar-down"],
-      ["Insert column left", "", () => tableInsert(e, "col", cell.col), e.cols >= TABLE_MAX_COLS, "bi-arrow-bar-left"],
-      ["Insert column right", "", () => tableInsert(e, "col", cell.col + 1), e.cols >= TABLE_MAX_COLS, "bi-arrow-bar-right"],
-      ["Delete row", "", () => tableRemove(e, "row", cell.row), e.rows <= 1, "bi-dash-square"],
-      ["Delete column", "", () => tableRemove(e, "col", cell.col), e.cols <= 1, "bi-dash-square-dotted"],
+      ["Format cell…", "", () => selectCell(e, cell, false), false, "bi-palette"],
+      ["Insert", "", null, fullRows && fullCols, "bi-plus-square", [
+        ["Row above", "", () => tableInsert(e, "row", cell.row), fullRows, "bi-arrow-bar-up"],
+        ["Row below", "", () => tableInsert(e, "row", cell.row + 1), fullRows, "bi-arrow-bar-down"],
+        ["Column left", "", () => tableInsert(e, "col", cell.col), fullCols, "bi-arrow-bar-left"],
+        ["Column right", "", () => tableInsert(e, "col", cell.col + 1), fullCols, "bi-arrow-bar-right"],
+      ]],
+      ["Delete row / column", "", null, e.rows <= 1 && e.cols <= 1, "bi-dash-square", [
+        ["Row", "", () => tableRemove(e, "row", cell.row), e.rows <= 1, "bi-dash-square"],
+        ["Column", "", () => tableRemove(e, "col", cell.col), e.cols <= 1, "bi-dash-square-dotted"],
+      ]],
       "-",
     ];
   }
@@ -2649,13 +2676,51 @@
    * Show the context menu.
    * @param {number} x Client x.
    * @param {number} y Client y.
-   * @param {Array} items Entries: [label, shortcut, action, disabled, icon] or "-" for a divider.
+   * @param {Array} items Entries: [label, shortcut, action, disabled, icon, children?] or "-" for a divider.
+   *        An entry with a children list opens a sub-menu (hover, click or →).
    */
   function openMenu(x, y, items) {
     menu.replaceChildren();
+    fillMenu(menu, items);
+    menu.classList.add("show");
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    const r = menu.getBoundingClientRect();
+    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - r.width - 4)) + "px";
+    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) + "px";
+    const first = menu.querySelector("button:not([disabled])");
+    if (first) first.focus();
+  }
+
+  /** Hide the open sub-menus of a menu level. */
+  function closeSubmenus(level) {
+    level.querySelectorAll(":scope > .dz-submenu-wrap > .dz-submenu.show").forEach((sub) => sub.classList.remove("show"));
+  }
+
+  /**
+   * Open a sub-menu next to its entry, flipped to the other side / moved up when it does not fit.
+   * @param {HTMLElement} wrap Entry wrapper.
+   */
+  function showSubmenu(wrap) {
+    closeSubmenus(wrap.parentElement);
+    const sub = wrap.querySelector(":scope > .dz-submenu");
+    sub.classList.remove("dz-sub-left");
+    sub.style.top = "";
+    sub.classList.add("show");
+    const r = sub.getBoundingClientRect();
+    if (r.right > window.innerWidth - 4) sub.classList.add("dz-sub-left");
+    if (r.bottom > window.innerHeight - 4) sub.style.top = (window.innerHeight - 4 - r.bottom) + "px";
+  }
+
+  /**
+   * Build the entries of a menu level.
+   * @param {HTMLElement} level Menu element.
+   * @param {Array} items Entries (see openMenu).
+   */
+  function fillMenu(level, items) {
     items.forEach((it) => {
-      if (it === "-") { const hr = document.createElement("div"); hr.className = "dropdown-divider"; menu.appendChild(hr); return; }
-      const [label, keys, action, disabled, icon] = it;
+      if (it === "-") { const hr = document.createElement("div"); hr.className = "dropdown-divider"; level.appendChild(hr); return; }
+      const [label, keys, action, disabled, icon, children] = it;
       const b = document.createElement("button");
       b.type = "button";
       b.className = "dropdown-item d-flex align-items-center gap-2";
@@ -2667,17 +2732,31 @@
       t.textContent = T(label);
       b.append(i, t);
       if (keys) { const k = document.createElement("small"); k.className = "ms-auto text-secondary ps-3"; k.textContent = keys; b.appendChild(k); }
-      b.addEventListener("click", () => { closeMenu(); action(); });
-      menu.appendChild(b);
+      if (!children) {
+        b.addEventListener("click", () => { closeMenu(); action(); });
+        b.addEventListener("mouseenter", () => closeSubmenus(level));
+        level.appendChild(b);
+        return;
+      }
+      const caret = document.createElement("i");
+      caret.className = "bi bi-chevron-right ms-auto ps-3 dz-sub-caret";
+      b.appendChild(caret);
+      b.setAttribute("aria-haspopup", "true");
+      const wrap = document.createElement("div");
+      wrap.className = "dz-submenu-wrap";
+      const sub = document.createElement("div");
+      sub.className = "dropdown-menu dz-menu dz-submenu shadow";
+      sub.setAttribute("role", "menu");
+      fillMenu(sub, children);
+      wrap.append(b, sub);
+      if (!disabled) {
+        b.addEventListener("mouseenter", () => showSubmenu(wrap));
+        b.addEventListener("click", () => { showSubmenu(wrap); const f = sub.querySelector("button:not([disabled])"); if (f) f.focus(); });
+        b.addEventListener("keydown", (ev) => { if (ev.key === "ArrowRight") { ev.preventDefault(); b.click(); } });
+        sub.addEventListener("keydown", (ev) => { if (ev.key === "ArrowLeft") { ev.preventDefault(); ev.stopPropagation(); sub.classList.remove("show"); b.focus(); } });
+      }
+      level.appendChild(wrap);
     });
-    menu.classList.add("show");
-    menu.style.left = "0px";
-    menu.style.top = "0px";
-    const r = menu.getBoundingClientRect();
-    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - r.width - 4)) + "px";
-    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) + "px";
-    const first = menu.querySelector("button:not([disabled])");
-    if (first) first.focus();
   }
 
   /**
@@ -2699,15 +2778,18 @@
       ["Duplicate", "Ctrl+D", duplicateSelection, false, "bi-copy"],
       ["Delete", "Del", removeSelected, false, "bi-trash"],
       "-",
-      ["Bring to front", "Shift+]", () => reorder("front"), false, "bi-front"],
-      ["Bring forward", "]", () => reorder("forward"), false, "bi-chevron-up"],
-      ["Send backward", "[", () => reorder("backward"), false, "bi-chevron-down"],
-      ["Send to back", "Shift+[", () => reorder("back"), false, "bi-back"],
-      "-",
+      ["Order", "", null, false, "bi-layers", [
+        ["Bring to front", "Shift+]", () => reorder("front"), false, "bi-front"],
+        ["Bring forward", "]", () => reorder("forward"), false, "bi-chevron-up"],
+        ["Send backward", "[", () => reorder("backward"), false, "bi-chevron-down"],
+        ["Send to back", "Shift+[", () => reorder("back"), false, "bi-back"],
+      ]],
       ["Rotate 90°", "R", rotate90, els.every(isPoly), "bi-arrow-repeat"],
-      [allLocked ? "Unlock" : "Lock", "", () => setOnSelection("locked", !allLocked), false, allLocked ? "bi-unlock" : "bi-lock"],
-      [allHidden ? "Always show" : "Hide at run time", "", () => setOnSelection("vis", allHidden ? "always" : "hidden"), false, allHidden ? "bi-eye" : "bi-eye-slash"],
-      ["Visibility by tag…", "", () => { setOnSelection("vis", "tag"); const v = propsBox.querySelector(".dz-sep:last-of-type"); if (v) v.scrollIntoView({ block: "center" }); }, false, "bi-toggles"],
+      ["Lock and visibility", "", null, false, "bi-eye", [
+        [allLocked ? "Unlock" : "Lock", "", () => setOnSelection("locked", !allLocked), false, allLocked ? "bi-unlock" : "bi-lock"],
+        [allHidden ? "Always show" : "Hide at run time", "", () => setOnSelection("vis", allHidden ? "always" : "hidden"), false, allHidden ? "bi-eye" : "bi-eye-slash"],
+        ["Visibility by tag…", "", () => { setOnSelection("vis", "tag"); const v = propsBox.querySelector(".dz-sep:last-of-type"); if (v) v.scrollIntoView({ block: "center" }); }, false, "bi-toggles"],
+      ]],
     ];
     if (p) items.push("-", ["Edit tag settings", "", () => window.open(R.urlFor(data.urls.point_edit, p.id), "_blank"), false, "bi-tag"]);
     items.push("-", ["Select all", "Ctrl+A", selectAll, false, "bi-check2-all"]);

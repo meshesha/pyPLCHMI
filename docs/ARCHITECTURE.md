@@ -479,14 +479,15 @@ so *Current search / filter* matches the table exactly.
 * **Table element** – `type: "table"`, `rows`, `cols`, `cells` (rows x cols strings,
   shaped server-side), `header`, colours/font; `rowH`/`colW` relative row heights /
   column widths (`null` = equal; scaled to `h`/`w`, see `HMIRender.tableSizes`) and
-  `cellStyle` (rows x cols of `null` or `{size, color, bg, align, bold, italic}` overrides,
+  `cellStyle` (rows x cols of `null` or `{size, color, bg, align, bold, italic, borderWidth,
+  borderColor}` overrides – a cell with its own line is framed over the grid,
   `HMIRender.cellFormat`). Inserting a row/column grows the element; dragging a border
   (`state.drag.mode = "tborder"`) resizes that row/column. `state.cell` = selected cell
   range of the selected table (click / Shift+click). Cells are edited with an HTML `<input>`
   placed over the cell (double-click) and via the context menu (`tableMenu`).
 * **Long texts in value boxes** – `HMIRender.fitValueText` cuts the (monospace) text to
   the box width with "…"; the full tag name stays in the `<title>` tooltip and the
-  designer's properties panel. Context menu = custom `.dz-menu`. The clipboard
+  designer's properties panel. Context menu = custom `.dz-menu`; an entry with a children list opens a sub-menu (`fillMenu`). The clipboard
   (`{elements, points}`) is mirrored to `localStorage` so it works across screens;
   pasting links missing tags via `POST /api/dashboards/<id>/tags`.
 * **SVG export** (client side) – renders the current layout into a detached `<svg>` with

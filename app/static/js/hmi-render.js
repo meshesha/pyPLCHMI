@@ -256,6 +256,8 @@
       align: pick("align", e.align || "start"),
       bold: pick("bold", head || !!e.bold),
       italic: pick("italic", false),
+      borderWidth: pick("borderWidth", null),  // own frame of the cell (null = table grid only)
+      borderColor: pick("borderColor", null),
     };
   }
 
@@ -296,6 +298,18 @@
       for (let r = 1; r < rows; r++) d.push("M0 " + sz.y[r] + "H" + e.w);
       if (d.length) svgEl("path", { class: "hmi-table-grid", d: d.join(""), fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
       svgEl("rect", { class: "hmi-table-frame", width: e.w, height: e.h, fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
+    }
+    // Cells with their own line thickness / colour get a frame drawn over the grid.
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const f = cellFormat(e, r, c);
+        if (f.borderWidth === null && f.borderColor === null) continue;
+        const w = f.borderWidth === null ? bw : f.borderWidth;
+        const color = f.borderColor === null ? e.border : f.borderColor;
+        if (!(w > 0) || !color || color === "none") continue;
+        svgEl("rect", { class: "hmi-table-cell-frame", x: sz.x[c], y: sz.y[r], width: sz.cols[c], height: sz.rows[r],
+          fill: "none", stroke: paint(color), "stroke-width": w }, g);
+      }
     }
   }
 

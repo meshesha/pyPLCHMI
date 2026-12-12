@@ -192,5 +192,8 @@ def test_table_sizes_and_cell_styles():
     assert el["rowH"] == [30.0, 45.5] and el["colW"] is None  # a negative width -> equal widths
     assert el["cellStyle"] == [[{"size": 20, "color": "#ff0000", "align": "middle", "bold": True}, None],
                                [{"italic": True}, None]]
+    framed = clean([{"type": "table", "rows": 1, "cols": 1,
+                      "cellStyle": [[{"borderWidth": 99, "borderColor": "#00ff00"}]]}])["elements"][0]
+    assert framed["cellStyle"] == [[{"borderWidth": 20, "borderColor": "#00ff00"}]]
     plain = clean([{"type": "table", "rows": 2, "cols": 2, "rowH": [10], "cellStyle": [[{}, {"color": "bad"}]]}])["elements"][0]
     assert plain["rowH"] is None and plain["cellStyle"] is None

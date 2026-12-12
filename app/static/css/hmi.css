@@ -281,6 +281,10 @@ circle.dz-handle { cursor: move; }
 .dz-menu { position: fixed; z-index: 1090; min-width: 15rem; font-size: .85rem; padding: .25rem 0; }
 .dz-menu .dropdown-item { padding: .3rem .9rem; }
 .dz-menu .dropdown-item:disabled { opacity: .45; }
+.dz-submenu-wrap { position: relative; }
+.dz-menu .dz-submenu { position: absolute; top: -.3rem; left: 100%; min-width: 12rem; margin: 0; }
+.dz-menu .dz-submenu.dz-sub-left { left: auto; right: 100%; }
+[dir="rtl"] .dz-sub-caret { transform: scaleX(-1); }
 .dz-icons { display: block; }
 .dz-icon-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); max-height: 22rem; overflow-y: auto; }
 .dz-icon-tile { padding: .3rem .1rem; }

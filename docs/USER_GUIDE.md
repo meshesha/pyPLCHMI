@@ -571,11 +571,13 @@ Double-click a cell to type its text (Enter saves, Tab goes to the next cell, Es
 cancels). Right-click a cell to insert a row above/below, a column left/right, or
 delete the row/column; the table grows or shrinks by one row/column. Drag the line
 between two rows or columns to change the row height / column width (or type it in the
-properties panel). Click a cell to format it on its own – text, font size, alignment, text
-colour, cell background, bold, italic, row height and column width appear at the top of
-the properties panel; Shift+click another cell to format a whole range at once, and
-*Clear cell formatting* goes back to the table's settings. Colours, font, grid lines and
-alignment of the whole table are below.
+properties panel). Click a cell (or right-click → *Format cell…*) to format it on its
+own: text, font size, alignment, text colour, cell background, bold, italic, line width and
+line colour of the cell, row height and column width. Shift+click another cell to format a
+whole range at once; *Clear cell formatting* goes back to the table's settings. Press
+*Table properties* (or Esc) to return to the colours, font, grid lines and alignment of the
+whole table. The right-click menu groups *Insert*, *Delete row / column*, *Order* and
+*Lock and visibility* in sub-menus.
 
 Any element can also **open another screen** when clicked (*Click opens screen*) –
 build a site map → building → floor → room drill-down that way. A floor plan can
@@ -594,8 +596,9 @@ Ctrl+S save. **Live** shows real PLC values while you edit.
   Delete, copy, duplicate, order, rotate, lock and the visibility settings then apply
   to all selected objects.
 * **Right-click menu** – on an object: Cut, Copy, Paste here, Duplicate, Delete,
-  Bring to front / forward, Send backward / to back, Rotate 90°, Lock/Unlock,
-  Hide at run time / Always show, Visibility by tag…, Edit tag settings, Select all.
+  *Order* ▸ (bring to front / forward, send backward / to back), Rotate 90°,
+  *Lock and visibility* ▸ (Lock/Unlock, Hide at run time / Always show, Visibility by
+  tag…), Edit tag settings, Select all.
   On an empty spot: Paste here, Select all, Canvas settings, Zoom to fit, Export SVG.
 * **Copy between screens** – the clipboard is kept in the browser, so objects copied
   in one screen's designer can be pasted into another screen's designer (also in
