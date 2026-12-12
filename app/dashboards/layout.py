@@ -227,9 +227,12 @@ ELEMENT_SPECS: dict[str, dict] = {
              "icon": ("icon", "help"), "iconStyle": _choice(("outline", "filled"), "outline"),
              "color": _color("#cfd8e3"), "strokeWidth": _num(0.25, 4, 2), "blink": _bool(),
              "point": _ref("point"), "onColor": _color("#2ecc71"), "offColor": _color("#cfd8e3")},
-    # Static table; ``cells`` is a rows x cols list of strings (see :func:`_clean_cells`).
+    # Static table; ``cells`` is a rows x cols list of strings (see :func:`_clean_cells`),
+    # ``rowH`` / ``colW`` relative row heights / column widths (``None`` = equal) and
+    # ``cellStyle`` per-cell formatting overrides (see :func:`_clean_cell_styles`).
     "table": {**_COMMON, "rows": _num(1, MAX_TABLE_ROWS, 3), "cols": _num(1, MAX_TABLE_COLS, 3),
-              "cells": ("cells", None), "header": _bool(True), "size": _num(4, 200, 14),
+              "cells": ("cells", None), "rowH": ("cells", None), "colW": ("cells", None),
+              "cellStyle": ("cells", None), "header": _bool(True), "size": _num(4, 200, 14),
               "color": _color("#e6edf3"), "headerColor": _color("#ffffff"), "bg": _color("#0d1015"),
               "headerBg": _color("#2b3440"), "border": _color("#5b6b7d"), "borderWidth": _num(0, 20, 1),
               "bold": _bool(), "align": _choice(("start", "middle", "end"), "start"),
@@ -451,6 +454,77 @@ def _clean_cells(value, rows: int, cols: int) -> list:
     return out
 
 
+#: Per-cell formatting a table cell may override.
+CELL_STYLE_SPEC = {
+    "size": _num(4, 200, 14),
+    "color": _color("#e6edf3"),
+    "bg": _color("none"),
+    "align": _choice(("start", "middle", "end"), "start"),
+    "bold": _bool(),
+    "italic": _bool(),
+}
+
+
+def _clean_sizes(value, count: int) -> list | None:
+    """Validate the row heights or column widths of a table.
+
+    Args:
+        value: Raw list from the client.
+        count: Number of rows / columns.
+
+    Returns:
+        ``count`` positive numbers, or ``None`` (equal sizes) if the list does not fit.
+    """
+    if not isinstance(value, list) or len(value) != count:
+        return None
+    sizes = []
+    for item in value:
+        try:
+            number = float(item)
+        except (TypeError, ValueError):
+            return None
+        if not 0 < number < float("inf"):
+            return None
+        sizes.append(round(min(max(number, 1.0), 20000.0), 2))
+    return sizes
+
+
+def _clean_cell_styles(value, rows: int, cols: int) -> list | None:
+    """Validate the per-cell formatting of a table.
+
+    Only the properties a cell sets are kept (the others come from the table).
+
+    Args:
+        value: Raw rows x cols list of dicts (or ``None`` entries).
+        rows: Number of rows.
+        cols: Number of columns.
+
+    Returns:
+        A rows x cols list of dicts / ``None``, or ``None`` when no cell is formatted.
+    """
+    if not isinstance(value, list):
+        return None
+    out, used = [], False
+    for r in range(rows):
+        src = value[r] if r < len(value) and isinstance(value[r], list) else []
+        row = []
+        for c in range(cols):
+            raw = src[c] if c < len(src) else None
+            style = {}
+            if isinstance(raw, dict):
+                for key, spec in CELL_STYLE_SPEC.items():
+                    if raw.get(key) is not None:
+                        cleaned = _clean_value(spec, raw[key], {})
+                        # an invalid colour / choice is dropped (not replaced by a default)
+                        if spec[0] in ("color", "choice") and cleaned != str(raw[key]).strip():
+                            continue
+                        style[key] = cleaned
+            row.append(style or None)
+            used = used or bool(style)
+        out.append(row)
+    return out if used else None
+
+
 def _bbox(points: list) -> tuple:
     """Bounding box of a point list.
 
@@ -490,6 +564,9 @@ def sanitize_element(raw: dict, refs: dict) -> dict | None:
     if etype == "table":
         el["rows"], el["cols"] = int(el["rows"]), int(el["cols"])
         el["cells"] = _clean_cells(el["cells"], el["rows"], el["cols"])
+        el["rowH"] = _clean_sizes(el["rowH"], el["rows"])
+        el["colW"] = _clean_sizes(el["colW"], el["cols"])
+        el["cellStyle"] = _clean_cell_styles(el["cellStyle"], el["rows"], el["cols"])
     if etype in ("line", "pipe"):
         if el["points"] is None:
             return None

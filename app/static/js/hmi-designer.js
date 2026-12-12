@@ -39,6 +39,7 @@
     layout: data.layout,
     selected: null,       // primary selected element id (properties panel, handles)
     selection: [],        // all selected element ids (multi-selection)
+    cell: null,           // selected cell range of the selected table {id, r1, c1, r2, c2}
     tool: null,           // {kind: "line"|"pipe", points: [[x,y],...]}
     drag: null,
     history: [],
@@ -315,6 +316,7 @@
     if (e.rot) tf += " rotate(" + e.rot + " " + e.w / 2 + " " + e.h / 2 + ")";
     const g = R.svgEl("g", { transform: tf }, overlay);
     R.svgEl("rect", { class: "dz-sel", x: 0, y: 0, width: e.w, height: e.h, fill: "none", "stroke-width": 1.5 / pxPerUnit() }, g);
+    if (e.type === "table") drawTableOverlay(e, g);
     if (e.locked) return;
     [["nw", 0, 0], ["ne", e.w, 0], ["sw", 0, e.h], ["se", e.w, e.h]].forEach(([h, x, y]) => {
       R.svgEl("rect", { class: "dz-handle dz-h-" + h, "data-h": h, x: x - hs / 2, y: y - hs / 2, width: hs, height: hs }, g);
@@ -954,8 +956,16 @@
       updatePreview();
       return;
     }
-    const handle = ev.target.closest("[data-h],[data-v]");
     const sel = state.selected && find(state.selected);
+    const tb = ev.target.closest("[data-tb]");
+    if (tb && sel && sel.type === "table") {
+      const [kind, index] = tb.dataset.tb.split(":");
+      const sz = R.tableSizes(sel);
+      state.drag = { mode: "tborder", kind: kind, index: Number(index), sizes: kind === "col" ? sz.cols : sz.rows, start: p, before: snapshot() };
+      svg.setPointerCapture(ev.pointerId);
+      return;
+    }
+    const handle = ev.target.closest("[data-h],[data-v]");
     if (handle && sel) {
       state.drag = { mode: handle.dataset.h ? "resize" : "vertex", handle: handle.dataset.h, vertex: Number(handle.dataset.v),
         start: p, orig: clone(sel), before: snapshot() };
@@ -965,13 +975,19 @@
     const g = ev.target.closest(".hmi-el");
     const hit = g ? find(g.dataset.id) : null;
     const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+    // Shift+click in the selected table: extend the selected cell range.
+    if (hit && hit.type === "table" && ev.shiftKey && state.cell && state.cell.id === hit.id && state.selection.length === 1) {
+      selectCell(hit, tableCellAt(hit, p), true);
+      return;
+    }
     if (hit && !hit.locked && !additive) {
       const id = hit.id;
       if (state.selection.includes(id)) { state.selected = id; renderProps(); drawSelection(); }
       else select(id);
       const movable = selectedEls().filter((el) => !el.locked);
       if (movable.length) {
-        state.drag = { mode: "move", start: p, origs: movable.map(clone), before: snapshot() };
+        state.drag = { mode: "move", start: p, origs: movable.map(clone), before: snapshot(),
+          tableClick: hit.type === "table" ? { id: id, cell: tableCellAt(hit, p) } : null };
         svg.setPointerCapture(ev.pointerId);
       }
       return;
@@ -991,8 +1007,10 @@
     const d = state.drag;
     if (!d) return;
     if (d.mode === "marquee") { updateMarquee(d, p, ev); return; }
+    if (d.mode === "tborder") { const t = find(state.selected); if (t) dragTableBorder(t, d, p, ev); return; }
     const dx = p.x - d.start.x, dy = p.y - d.start.y;
     if (d.mode === "move") {
+      if (dx || dy) d.moved = true;
       // Move every selected element by the snapped offset of the primary one.
       const prim = d.origs.find((o) => o.id === state.selected) || d.origs[0];
       let mx, my;
@@ -1024,6 +1042,11 @@
     if (!d) return;
     state.drag = null;
     if (d.mode === "marquee") { finishMarquee(d); return; }
+    if (d.mode === "move" && !d.moved && d.tableClick && state.selection.length === 1) {
+      // A click (no drag) on a table selects the cell under the pointer.
+      const t = find(d.tableClick.id);
+      if (t) { selectCell(t, d.tableClick.cell, false); return; }
+    }
     commit(d.before);
     renderProps();
   }
@@ -1111,7 +1134,9 @@
     // (after a click the pointer is captured by the SVG, so look up what is under the pointer)
     const under = document.elementFromPoint(ev.clientX, ev.clientY);
     const tg = under && under.closest(".hmi-t-table");
-    const table = tg && find(tg.dataset.id);
+    let table = tg && find(tg.dataset.id);
+    if (!table && under && under.closest("[data-tb]")) table = find(state.selected);  // on a row/column border
+    if (table && table.type !== "table") table = null;
     if (table) { editTableCell(table, tableCellAt(table, toCanvas(ev))); return; }
     const e = state.selected && find(state.selected);
     if (e && isPoly(e) && !e.locked) insertVertex(e, toCanvas(ev));
@@ -1226,6 +1251,7 @@
    * @param {boolean} [additive] Add/remove the element to/from the selection (Ctrl/Shift+click).
    */
   function select(id, additive) {
+    if (!state.cell || state.cell.id !== id || additive) state.cell = null;
     if (additive && id) {
       const i = state.selection.indexOf(id);
       if (i >= 0) state.selection.splice(i, 1); else state.selection.push(id);
@@ -1513,7 +1539,7 @@
       ["color", "color", "Text colour"], ["headerColor", "color", "Header text colour"], ["bg", "colorNone", "Background"],
       ["headerBg", "colorNone", "Header background"], ["border", "colorNone", "Grid lines"], ["borderWidth", "num", "Line width"],
       ["bold", "check", "Bold"], ["align", "select", "Align", ["start", "middle", "end"]],
-      ["-", "Double-click a cell to edit its text. Right-click a cell to add or remove rows and columns."]],
+      ["-", "Double-click a cell to edit its text. Right-click a cell to add or remove rows and columns. Drag the lines between rows or columns to change their size."]],
   };
 
   const CANVAS_FIELDS = [["width", "num", "Width"], ["height", "num", "Height"], ["background", "colorNone", "Background colour"],
@@ -1779,6 +1805,7 @@
     }
     const def = SYMBOLS[e.symbol];
     title.textContent = e.type === "symbol" && def ? T("Symbol – {0}", T(def.name)) : T(TYPE_NAMES[e.type] || e.type);
+    if (e.type === "table") renderCellProps(e, body);
     (FIELDS[e.type] || []).concat(TAIL, visFields(e)).forEach((fd) => {
       if (isPoly(e) && fd[0] === "rot") return;
       body.appendChild(field(e, fd, (prop) => {
@@ -2161,7 +2188,7 @@
     const cells = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (__, c) => (header && r === 0 ? T("Column {0}", c + 1) : "")));
     return box("table", cx, cy, cols * 110, rows * 32, { rows: rows, cols: cols, cells: cells, header: header, size: 14,
       color: "#e6edf3", headerColor: "#ffffff", bg: "#0d1015", headerBg: "#2b3440", border: "#5b6b7d", borderWidth: 1,
-      bold: false, align: "start", font: "sans", name: "" });
+      bold: false, align: "start", font: "sans", name: "", rowH: null, colW: null, cellStyle: null });
   }
 
   /** Add the table described in the "New table" window. */
@@ -2181,7 +2208,7 @@
   document.getElementById("table-form").addEventListener("submit", submitTable);
 
   /**
-   * Make sure a table's cell list has rows x cols strings.
+   * Make sure a table's cell texts (and cell styles) have rows x cols entries.
    * @param {Object} e Table element (changed in place).
    */
   function normaliseCells(e) {
@@ -2190,6 +2217,37 @@
       const v = cells[r] && cells[r][c];
       return v === undefined || v === null ? "" : String(v);
     }));
+    const styles = Array.isArray(e.cellStyle) ? e.cellStyle : [];
+    e.cellStyle = Array.from({ length: e.rows }, (_, r) => Array.from({ length: e.cols }, (__, c) => (styles[r] && styles[r][c]) || null));
+  }
+
+  /**
+   * Store absolute row heights / column widths and make the element as big as their sum.
+   * @param {Object} e Table element.
+   * @param {?number[]} rows Row heights (null = keep).
+   * @param {?number[]} cols Column widths (null = keep).
+   */
+  function setTableSizes(e, rows, cols) {
+    const round = (v) => Math.round(Math.max(4, v) * 10) / 10;
+    if (rows) { e.rowH = rows.map(round); e.h = round(e.rowH.reduce((x, y) => x + y, 0)); }
+    if (cols) { e.colW = cols.map(round); e.w = round(e.colW.reduce((x, y) => x + y, 0)); }
+  }
+
+  /**
+   * Convert a canvas point into a table's own (unrotated) coordinates.
+   * @param {Object} e Table element.
+   * @param {{x:number,y:number}} p Canvas point.
+   * @returns {{x:number,y:number}}
+   */
+  function tableLocal(e, p) {
+    let lx = p.x - e.x, ly = p.y - e.y;
+    if (e.rot) {
+      const cx = e.w / 2, cy = e.h / 2, a = -e.rot * Math.PI / 180;
+      const dx = lx - cx, dy = ly - cy;
+      lx = cx + dx * Math.cos(a) - dy * Math.sin(a);
+      ly = cy + dx * Math.sin(a) + dy * Math.cos(a);
+    }
+    return { x: lx, y: ly };
   }
 
   /**
@@ -2199,20 +2257,13 @@
    * @returns {{row:number, col:number}}
    */
   function tableCellAt(e, p) {
-    let lx = p.x - e.x, ly = p.y - e.y;
-    if (e.rot) {
-      const cx = e.w / 2, cy = e.h / 2, a = -e.rot * Math.PI / 180;
-      const dx = lx - cx, dy = ly - cy;
-      lx = cx + dx * Math.cos(a) - dy * Math.sin(a);
-      ly = cy + dx * Math.sin(a) + dy * Math.cos(a);
-    }
-    const col = Math.min(e.cols - 1, Math.max(0, Math.floor(lx / (e.w / e.cols))));
-    const row = Math.min(e.rows - 1, Math.max(0, Math.floor(ly / (e.h / e.rows))));
-    return { row: row, col: col };
+    const l = tableLocal(e, p), sz = R.tableSizes(e);
+    const index = (edges, v) => { let i = 0; while (i < edges.length - 2 && v >= edges[i + 1]) i++; return i; };
+    return { row: index(sz.y, l.y), col: index(sz.x, l.x) };
   }
 
   /**
-   * Insert an empty row or column; the table grows by one row height / column width.
+   * Insert an empty row or column; the table grows by the size of its neighbour.
    * @param {Object} e Table element.
    * @param {string} kind "row" or "col".
    * @param {number} index Position of the new row/column.
@@ -2224,17 +2275,23 @@
     }
     const before = snapshot();
     normaliseCells(e);
+    const sz = R.tableSizes(e);
     if (kind === "row") {
-      const rh = e.h / e.rows;
+      const like = Math.min(Math.max(0, index - 1), e.rows - 1);
       e.cells.splice(index, 0, Array(e.cols).fill(""));
+      e.cellStyle.splice(index, 0, Array(e.cols).fill(null));
+      sz.rows.splice(index, 0, sz.rows[like]);
       e.rows += 1;
-      e.h = Math.round((e.h + rh) * 10) / 10;
+      setTableSizes(e, sz.rows, null);
     } else {
-      const cw = e.w / e.cols;
+      const like = Math.min(Math.max(0, index - 1), e.cols - 1);
       e.cells.forEach((row) => row.splice(index, 0, ""));
+      e.cellStyle.forEach((row) => row.splice(index, 0, null));
+      sz.cols.splice(index, 0, sz.cols[like]);
       e.cols += 1;
-      e.w = Math.round((e.w + cw) * 10) / 10;
+      setTableSizes(e, null, sz.cols);
     }
+    state.cell = null;
     renderOne(e.id);
     commit(before);
     renderProps();
@@ -2250,20 +2307,167 @@
     if (kind === "row" ? e.rows <= 1 : e.cols <= 1) return;
     const before = snapshot();
     normaliseCells(e);
+    const sz = R.tableSizes(e);
     if (kind === "row") {
-      const rh = e.h / e.rows;
       e.cells.splice(index, 1);
+      e.cellStyle.splice(index, 1);
+      sz.rows.splice(index, 1);
       e.rows -= 1;
-      e.h = Math.max(4, Math.round((e.h - rh) * 10) / 10);
+      setTableSizes(e, sz.rows, null);
     } else {
-      const cw = e.w / e.cols;
       e.cells.forEach((row) => row.splice(index, 1));
+      e.cellStyle.forEach((row) => row.splice(index, 1));
+      sz.cols.splice(index, 1);
       e.cols -= 1;
-      e.w = Math.max(4, Math.round((e.w - cw) * 10) / 10);
+      setTableSizes(e, null, sz.cols);
     }
+    state.cell = null;
     renderOne(e.id);
     commit(before);
     renderProps();
+  }
+
+  /**
+   * Select a cell (or extend the selected range) of the selected table.
+   * @param {Object} e Table element.
+   * @param {{row:number, col:number}} cell Cell.
+   * @param {boolean} extend Keep the anchor cell and extend the range to this cell (Shift+click).
+   */
+  function selectCell(e, cell, extend) {
+    const cur = state.cell;
+    if (extend && cur && cur.id === e.id) state.cell = { id: e.id, r1: cur.r1, c1: cur.c1, r2: cell.row, c2: cell.col };
+    else state.cell = { id: e.id, r1: cell.row, c1: cell.col, r2: cell.row, c2: cell.col };
+    drawSelection();
+    renderProps();
+  }
+
+  /**
+   * The selected cell range of a table, normalised.
+   * @param {Object} e Table element.
+   * @returns {?{r1:number, c1:number, r2:number, c2:number}}
+   */
+  function cellRange(e) {
+    const c = state.cell;
+    if (!c || c.id !== e.id) return null;
+    const clampR = (v) => Math.min(e.rows - 1, Math.max(0, v)), clampC = (v) => Math.min(e.cols - 1, Math.max(0, v));
+    return { r1: clampR(Math.min(c.r1, c.r2)), r2: clampR(Math.max(c.r1, c.r2)), c1: clampC(Math.min(c.c1, c.c2)), c2: clampC(Math.max(c.c1, c.c2)) };
+  }
+
+  /** Cell formatting fields shown for the selected cell(s). */
+  const CELL_FIELDS = [["size", "num", "Font size"], ["align", "select", "Align", ["start", "middle", "end"]],
+    ["color", "color", "Text colour"], ["bg", "colorNone", "Cell background"], ["bold", "check", "Bold"], ["italic", "check", "Italic"],
+    ["rowH", "num", "Row height"], ["colW", "num", "Column width"]];
+
+  /**
+   * Properties of the selected cell(s) of a table (top of the table's properties panel).
+   * Changing a field applies it to every selected cell; row height / column width apply
+   * to the rows / columns of the selection.
+   * @param {Object} e Table element.
+   * @param {HTMLElement} body Field container.
+   */
+  function renderCellProps(e, body) {
+    const rg = cellRange(e);
+    if (!rg) {
+      const hint = document.createElement("div");
+      hint.className = "dz-field dz-sep";
+      hint.textContent = T("Click a cell to format it (Shift+click selects a range of cells).");
+      body.appendChild(hint);
+      return;
+    }
+    normaliseCells(e);
+    const one = rg.r1 === rg.r2 && rg.c1 === rg.c2;
+    const head = document.createElement("div");
+    head.className = "dz-field dz-sep dz-cell-head";
+    head.textContent = one ? T("Cell – row {0}, column {1}", rg.r1 + 1, rg.c1 + 1)
+      : T("Cells – rows {0}–{1}, columns {2}–{3}", rg.r1 + 1, rg.r2 + 1, rg.c1 + 1, rg.c2 + 1);
+    body.appendChild(head);
+    const f = R.cellFormat(e, rg.r1, rg.c1);
+    const sz = R.tableSizes(e);
+    const proxy = { text: e.cells[rg.r1][rg.c1], size: f.size, align: f.align, color: f.color, bg: f.bg || "none",
+      bold: !!f.bold, italic: !!f.italic, rowH: Math.round(sz.rows[rg.r1] * 10) / 10, colW: Math.round(sz.cols[rg.c1] * 10) / 10 };
+    const each = (fn) => { for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) fn(r, c); };
+    const defs = (one ? [["text", "text", "Cell text"]] : []).concat(CELL_FIELDS);
+    defs.forEach((fd) => body.appendChild(field(proxy, fd, (prop) => {
+      const v = proxy[prop];
+      if (prop === "text") e.cells[rg.r1][rg.c1] = v;
+      else if (prop === "rowH" || prop === "colW") {
+        if (!(v > 0)) return;
+        const s2 = R.tableSizes(e);
+        if (prop === "rowH") { for (let r = rg.r1; r <= rg.r2; r++) s2.rows[r] = v; setTableSizes(e, s2.rows, null); }
+        else { for (let c = rg.c1; c <= rg.c2; c++) s2.cols[c] = v; setTableSizes(e, null, s2.cols); }
+      } else {
+        each((r, c) => {
+          const st = Object.assign({}, e.cellStyle[r][c] || {});
+          st[prop] = prop === "bg" && v === "none" ? null : v;
+          if (st[prop] === null) delete st[prop];
+          e.cellStyle[r][c] = Object.keys(st).length ? st : null;
+        });
+      }
+      renderOne(e.id);
+    })));
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "btn btn-sm btn-outline-secondary mt-1";
+    clear.innerHTML = '<i class="bi bi-eraser"></i> ';
+    clear.append(T("Clear cell formatting"));
+    clear.addEventListener("click", () => {
+      const before = snapshot();
+      each((r, c) => { e.cellStyle[r][c] = null; });
+      renderOne(e.id);
+      commit(before);
+      renderProps();
+    });
+    body.appendChild(clear);
+    const sep = document.createElement("div");
+    sep.className = "dz-field dz-sep";
+    sep.textContent = T("Whole table");
+    body.appendChild(sep);
+  }
+
+  /**
+   * Draw the selected cell range and the draggable row/column borders of the selected table.
+   * @param {Object} e Table element.
+   * @param {SVGGElement} g Overlay group in the table's coordinates.
+   */
+  function drawTableOverlay(e, g) {
+    const sz = R.tableSizes(e);
+    const rg = cellRange(e);
+    if (rg) {
+      R.svgEl("rect", { class: "dz-cell-sel", x: sz.x[rg.c1], y: sz.y[rg.r1], width: sz.x[rg.c2 + 1] - sz.x[rg.c1],
+        height: sz.y[rg.r2 + 1] - sz.y[rg.r1], fill: "rgba(47,164,231,.15)", "stroke-width": 2 }, g);
+    }
+    if (e.locked) return;
+    const hit = 8 / pxPerUnit();
+    for (let c = 1; c <= e.cols; c++) {
+      R.svgEl("line", { class: "dz-tborder dz-tborder-col", "data-tb": "col:" + (c - 1), x1: sz.x[c], y1: 0, x2: sz.x[c], y2: e.h, "stroke-width": hit }, g);
+    }
+    for (let r = 1; r <= e.rows; r++) {
+      R.svgEl("line", { class: "dz-tborder dz-tborder-row", "data-tb": "row:" + (r - 1), x1: 0, y1: sz.y[r], x2: e.w, y2: sz.y[r], "stroke-width": hit }, g);
+    }
+  }
+
+  /**
+   * Drag a row/column border: the row above / column left of it changes size, the table grows or shrinks.
+   * @param {Object} e Table element.
+   * @param {Object} d Drag state {kind, index, sizes, start}.
+   * @param {{x:number,y:number}} p Pointer (canvas).
+   * @param {PointerEvent} ev Event (Alt disables snapping).
+   */
+  function dragTableBorder(e, d, p, ev) {
+    const a = -(e.rot || 0) * Math.PI / 180;
+    const dx = p.x - d.start.x, dy = p.y - d.start.y;
+    const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+    const sizes = d.sizes.slice();
+    const delta = d.kind === "col" ? lx : ly;
+    let v = sizes[d.index] + delta;
+    if (!e.rot) {
+      // snap the dragged border to the grid
+      const origin = (d.kind === "col" ? e.x : e.y) + sizes.slice(0, d.index).reduce((x, y) => x + y, 0);
+      v = snap(origin + v, ev) - origin;
+    }
+    sizes[d.index] = Math.max(8, v);
+    if (d.kind === "col") setTableSizes(e, null, sizes); else setTableSizes(e, sizes, null);
+    renderOne(e.id);
   }
 
   let cellEditor = null;  // {input, finish}
@@ -2276,12 +2480,13 @@
   function editTableCell(e, cell) {
     if (cellEditor) cellEditor.finish(true);
     normaliseCells(e);
-    const cw = e.w / e.cols, rh = e.h / e.rows;
+    const sz = R.tableSizes(e);
+    const cw = sz.cols[cell.col], rh = sz.rows[cell.row];
     // Screen rectangle of the cell (bounding box when the table is rotated).
     const m = svg.getScreenCTM();
     const a = (e.rot || 0) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
     const corners = [[0, 0], [cw, 0], [0, rh], [cw, rh]].map(([dx, dy]) => {
-      const lx = cell.col * cw + dx - e.w / 2, ly = cell.row * rh + dy - e.h / 2;
+      const lx = sz.x[cell.col] + dx - e.w / 2, ly = sz.y[cell.row] + dy - e.h / 2;
       const pt = svg.createSVGPoint();
       pt.x = e.x + e.w / 2 + lx * cos - ly * sin;
       pt.y = e.y + e.h / 2 + lx * sin + ly * cos;
@@ -2296,7 +2501,7 @@
     input.setAttribute("aria-label", T("Cell text"));
     Object.assign(input.style, { left: Math.min(...xs) + "px", top: Math.min(...ys) + "px",
       width: Math.max(80, Math.max(...xs) - Math.min(...xs)) + "px", height: Math.max(24, Math.max(...ys) - Math.min(...ys)) + "px",
-      fontSize: Math.max(10, Math.min(28, (e.size || 14) * pxPerUnit())) + "px" });
+      fontSize: Math.max(10, Math.min(28, R.cellFormat(e, cell.row, cell.col).size * pxPerUnit())) + "px" });
     document.body.appendChild(input);
     let done = false;
     const finish = (save) => {
@@ -2309,6 +2514,7 @@
       e.cells[cell.row][cell.col] = input.value;
       renderOne(e.id);
       commit(before);
+      renderProps();
     };
     input.addEventListener("keydown", (ev) => {
       ev.stopPropagation();

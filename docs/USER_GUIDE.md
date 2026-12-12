@@ -569,8 +569,13 @@ automatically into two rules (`< low` and `> high`, framed).
 rows and columns (and whether the first row is a header) and the table is placed.
 Double-click a cell to type its text (Enter saves, Tab goes to the next cell, Esc
 cancels). Right-click a cell to insert a row above/below, a column left/right, or
-delete the row/column; the table grows or shrinks by one row/column. Colours, font,
-grid lines and alignment are in the properties panel.
+delete the row/column; the table grows or shrinks by one row/column. Drag the line
+between two rows or columns to change the row height / column width (or type it in the
+properties panel). Click a cell to format it on its own – text, font size, alignment, text
+colour, cell background, bold, italic, row height and column width appear at the top of
+the properties panel; Shift+click another cell to format a whole range at once, and
+*Clear cell formatting* goes back to the table's settings. Colours, font, grid lines and
+alignment of the whole table are below.
 
 Any element can also **open another screen** when clicked (*Click opens screen*) –
 build a site map → building → floor → room drill-down that way. A floor plan can

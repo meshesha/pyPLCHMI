@@ -211,30 +211,79 @@
   }
 
   /**
+   * Scale a list of sizes (row heights / column widths) to a total.
+   * Missing or invalid lists give equal sizes; the stored sizes are relative,
+   * so resizing the whole table with its handles keeps the proportions.
+   * @param {?number[]} list Stored sizes.
+   * @param {number} n Number of rows/columns.
+   * @param {number} total Total size (element height/width).
+   * @returns {number[]}
+   */
+  function scaleSizes(list, n, total) {
+    const ok = Array.isArray(list) && list.length === n && list.every((v) => typeof v === "number" && v > 0);
+    const src = ok ? list : Array(n).fill(1);
+    const sum = src.reduce((a, b) => a + b, 0);
+    return src.map((v) => (v / sum) * total);
+  }
+
+  /**
+   * Row heights and column widths of a table in its own (unrotated) coordinates.
+   * @param {Object} e Table element.
+   * @returns {{rows: number[], cols: number[], y: number[], x: number[]}} Sizes and start offsets (x/y have n+1 entries).
+   */
+  function tableSizes(e) {
+    const rows = Math.max(1, e.rows || 1), cols = Math.max(1, e.cols || 1);
+    const rh = scaleSizes(e.rowH, rows, e.h), cw = scaleSizes(e.colW, cols, e.w);
+    const acc = (arr) => arr.reduce((out, v) => { out.push(out[out.length - 1] + v); return out; }, [0]);
+    return { rows: rh, cols: cw, y: acc(rh), x: acc(cw) };
+  }
+
+  /**
+   * Formatting of one cell: table defaults, header row, then the cell's own overrides.
+   * @param {Object} e Table element.
+   * @param {number} r Row.
+   * @param {number} c Column.
+   * @returns {{size:number, color:string, bg:?string, align:string, bold:boolean, italic:boolean}}
+   */
+  function cellFormat(e, r, c) {
+    const head = !!e.header && r === 0;
+    const own = (Array.isArray(e.cellStyle) && Array.isArray(e.cellStyle[r]) && e.cellStyle[r][c]) || {};
+    const pick = (k, dflt) => (own[k] === undefined || own[k] === null ? dflt : own[k]);
+    return {
+      size: pick("size", e.size || 14),
+      color: pick("color", head ? (e.headerColor || e.color) : e.color),
+      bg: pick("bg", null),
+      align: pick("align", e.align || "start"),
+      bold: pick("bold", head || !!e.bold),
+      italic: pick("italic", false),
+    };
+  }
+
+  /**
    * Draw the cells of a table element.
    * @param {Element} g Element group.
-   * @param {Object} e Table element {rows, cols, cells, header, …}.
+   * @param {Object} e Table element {rows, cols, cells, rowH, colW, cellStyle, header, …}.
    */
   function drawTable(g, e) {
     const rows = Math.max(1, e.rows || 1), cols = Math.max(1, e.cols || 1);
-    const cw = e.w / cols, rh = e.h / rows;
+    const sz = tableSizes(e);
     const bw = e.borderWidth === undefined ? 1 : e.borderWidth;
     svgEl("rect", { class: "hmi-table-bg", width: e.w, height: e.h, fill: paint(e.bg) }, g);
-    if (e.header) svgEl("rect", { class: "hmi-table-head", width: e.w, height: rh, fill: paint(e.headerBg) }, g);
-    const size = e.size || 14;
+    if (e.header) svgEl("rect", { class: "hmi-table-head", width: e.w, height: sz.rows[0], fill: paint(e.headerBg) }, g);
     const cells = Array.isArray(e.cells) ? e.cells : [];
-    const anchor = e.align || "start";
-    const maxChars = Math.max(1, Math.floor((cw - 8) / (size * 0.55)));
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
+        const f = cellFormat(e, r, c);
+        const x0 = sz.x[c], y0 = sz.y[r], cw = sz.cols[c], rh = sz.rows[r];
+        if (f.bg && f.bg !== "none") svgEl("rect", { class: "hmi-table-cell-bg", x: x0, y: y0, width: cw, height: rh, fill: paint(f.bg) }, g);
         const raw = cells[r] && cells[r][c] !== undefined && cells[r][c] !== null ? String(cells[r][c]) : "";
         if (!raw) continue;
+        const maxChars = Math.max(1, Math.floor((cw - 8) / (f.size * 0.55)));
         const chars = Array.from(raw.replace(/\n/g, " "));
         const text = chars.length > maxChars ? chars.slice(0, Math.max(1, maxChars - 1)).join("") + "…" : chars.join("");
-        const x = anchor === "middle" ? c * cw + cw / 2 : anchor === "end" ? (c + 1) * cw - 4 : c * cw + 4;
-        const head = e.header && r === 0;
-        const t = addText(g, text, { x: x, y: r * rh + rh / 2, size: size, color: head ? (e.headerColor || e.color) : e.color,
-          anchor: anchor, bold: head || !!e.bold, font: e.font || "sans", baseline: "central" });
+        const x = f.align === "middle" ? x0 + cw / 2 : f.align === "end" ? x0 + cw - 4 : x0 + 4;
+        const t = addText(g, text, { x: x, y: y0 + rh / 2, size: f.size, color: f.color,
+          anchor: f.align, bold: f.bold, italic: f.italic, font: e.font || "sans", baseline: "central" });
         t.classList.add("hmi-table-text");
         t.dataset.row = r;
         t.dataset.col = c;
@@ -243,8 +292,8 @@
     }
     if (bw > 0 && e.border !== "none") {
       const d = [];
-      for (let c = 1; c < cols; c++) d.push("M" + c * cw + " 0V" + e.h);
-      for (let r = 1; r < rows; r++) d.push("M0 " + r * rh + "H" + e.w);
+      for (let c = 1; c < cols; c++) d.push("M" + sz.x[c] + " 0V" + e.h);
+      for (let r = 1; r < rows; r++) d.push("M0 " + sz.y[r] + "H" + e.w);
       if (d.length) svgEl("path", { class: "hmi-table-grid", d: d.join(""), fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
       svgEl("rect", { class: "hmi-table-frame", width: e.w, height: e.h, fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
     }
@@ -539,5 +588,5 @@
   }
 
   window.HMIRender = { renderLayout, createNode, applyValues, urlFor, svgEl, isOn, isVisible, paint,
-    colorRules, ruleMatches, matchColorRule, fitValueText };
+    colorRules, ruleMatches, matchColorRule, fitValueText, tableSizes, cellFormat };
 })();

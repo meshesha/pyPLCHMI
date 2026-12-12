@@ -202,6 +202,12 @@ main.dz-page > #hmi-flashes { position: fixed; inset-inline-end: 1rem; bottom: 2
 .dz-rules-table select[name="op"] { min-width: 13rem; }
 .dz-rule-preview { display: inline-block; min-width: 5rem; padding: .1rem .5rem; border-radius: .25rem; font-family: ui-monospace, Consolas, monospace; font-weight: 700; text-align: center; }
 .dz-marquee { fill: rgba(47,164,231,.12); stroke: #2fa4e7; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dz-cell-sel { stroke: #2fa4e7; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dz-tborder { stroke: transparent; pointer-events: stroke; }
+.dz-tborder:hover { stroke: rgba(47,164,231,.35); }
+.dz-tborder-col { cursor: col-resize; }
+.dz-tborder-row { cursor: row-resize; }
+.dz-cell-head { color: var(--hmi-accent); font-weight: 600; }
 .dz-cell-editor { position: fixed; z-index: 1080; padding: 0 .3rem; border-radius: 0; box-shadow: 0 0 0 2px #2fa4e7; }
 
 .dz-side h6 { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--hmi-muted); }

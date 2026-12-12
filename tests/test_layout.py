@@ -182,3 +182,15 @@ def test_symbol_keys_match_javascript():
         js = fh.read()
     js_keys = set(re.findall(r"^\s{4}(\w+): \{", js, re.MULTILINE))
     assert js_keys == set(SYMBOL_KEYS)
+
+
+def test_table_sizes_and_cell_styles():
+    """Row heights / column widths must match the table; cell styles keep only valid overrides."""
+    el = clean([{"type": "table", "rows": 2, "cols": 2, "rowH": [30, "45.5"], "colW": [100, -1],
+                 "cellStyle": [[{"size": 20, "color": "#ff0000", "bg": "url(x)", "align": "middle", "bold": True, "evil": 1}, None],
+                               [{"align": "sideways", "italic": "yes"}, "junk"]]}])["elements"][0]
+    assert el["rowH"] == [30.0, 45.5] and el["colW"] is None  # a negative width -> equal widths
+    assert el["cellStyle"] == [[{"size": 20, "color": "#ff0000", "align": "middle", "bold": True}, None],
+                               [{"italic": True}, None]]
+    plain = clean([{"type": "table", "rows": 2, "cols": 2, "rowH": [10], "cellStyle": [[{}, {"color": "bad"}]]}])["elements"][0]
+    assert plain["rowH"] is None and plain["cellStyle"] is None

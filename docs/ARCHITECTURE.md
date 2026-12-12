@@ -477,8 +477,12 @@ so *Current search / filter* matches the table exactly.
   `layout.sanitize_element` on save/import and read by `HMIRender.colorRules` for
   layouts stored before. Edited in the `#rules-modal` table.
 * **Table element** – `type: "table"`, `rows`, `cols`, `cells` (rows x cols strings,
-  shaped server-side), `header`, colours/font. Equal row heights / column widths;
-  inserting a row/column grows the element. Cells are edited with an HTML `<input>`
+  shaped server-side), `header`, colours/font; `rowH`/`colW` relative row heights /
+  column widths (`null` = equal; scaled to `h`/`w`, see `HMIRender.tableSizes`) and
+  `cellStyle` (rows x cols of `null` or `{size, color, bg, align, bold, italic}` overrides,
+  `HMIRender.cellFormat`). Inserting a row/column grows the element; dragging a border
+  (`state.drag.mode = "tborder"`) resizes that row/column. `state.cell` = selected cell
+  range of the selected table (click / Shift+click). Cells are edited with an HTML `<input>`
   placed over the cell (double-click) and via the context menu (`tableMenu`).
 * **Long texts in value boxes** – `HMIRender.fitValueText` cuts the (monospace) text to
   the box width with "…"; the full tag name stays in the `<title>` tooltip and the
