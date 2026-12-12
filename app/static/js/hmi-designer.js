@@ -97,6 +97,17 @@
     return state.layout.elements.find((e) => e.id === id);
   }
 
+  /**
+   * Tags used by an element: its tag, its visibility tag and the tags of table cells.
+   * @param {Object} e Element.
+   * @returns {number[]}
+   */
+  function elementPoints(e) {
+    const ids = [e.point, e.visPoint];
+    (Array.isArray(e.cellTags) ? e.cellTags : []).forEach((row) => (row || []).forEach((t) => { if (t) ids.push(t.point); }));
+    return ids.filter(Boolean);
+  }
+
   /** @returns {boolean} true for polyline-based element types. */
   function isPoly(e) {
     return e.type === "line" || e.type === "pipe";
@@ -1297,7 +1308,7 @@
     const els = selectedEls();
     if (!els.length) return false;
     const points = {};
-    els.forEach((e) => ["point", "visPoint"].forEach((k) => { if (e[k] && data.points[e[k]]) points[e[k]] = data.points[e[k]]; }));
+    els.forEach((e) => elementPoints(e).forEach((id) => { if (data.points[id]) points[id] = data.points[id]; }));
     state.clipboard = { elements: clone(els), points: points, screen: data.dashboard.id };
     try { localStorage.setItem(CLIP_KEY, JSON.stringify(state.clipboard)); } catch (err) { /* storage unavailable */ }
     status(T("{0} element(s) copied", els.length), "ok");
@@ -1358,13 +1369,16 @@
     if (!clip || !clip.elements || !clip.elements.length) { status("Nothing to paste", "info"); return; }
     const elements = clone(clip.elements);
     const needed = new Set();
-    elements.forEach((e) => ["point", "visPoint"].forEach((k) => { if (e[k] && !data.points[e[k]]) needed.add(e[k]); }));
+    elements.forEach((e) => elementPoints(e).forEach((id) => { if (!data.points[id]) needed.add(id); }));
     for (const id of needed) {
       const res = await sendJson(data.urls.add_tag, "POST", { datapoint_id: id });
       if (res.ok) data.points[String(res.json.id)] = res.json;
     }
     if (needed.size) renderTags();
-    elements.forEach((e) => ["point", "visPoint"].forEach((k) => { if (e[k] && !data.points[e[k]]) e[k] = null; }));
+    elements.forEach((e) => {
+      ["point", "visPoint"].forEach((k) => { if (e[k] && !data.points[e[k]]) e[k] = null; });
+      if (Array.isArray(e.cellTags)) e.cellTags = e.cellTags.map((row) => (row || []).map((t) => (t && data.points[t.point] ? t : null)));
+    });
     insertCopies(elements, at);
     status(needed.size ? T("{0} element(s) pasted – {1} tag(s) added to this screen", elements.length, needed.size) : T("{0} element(s) pasted", elements.length), "ok");
   }
@@ -2195,7 +2209,7 @@
     const cells = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (__, c) => (header && r === 0 ? T("Column {0}", c + 1) : "")));
     return box("table", cx, cy, cols * 110, rows * 32, { rows: rows, cols: cols, cells: cells, header: header, size: 14,
       color: "#e6edf3", headerColor: "#ffffff", bg: "#0d1015", headerBg: "#2b3440", border: "#5b6b7d", borderWidth: 1,
-      bold: false, align: "start", font: "sans", name: "", rowH: null, colW: null, cellStyle: null });
+      bold: false, align: "start", font: "sans", name: "", rowH: null, colW: null, cellStyle: null, cellTags: null });
   }
 
   /** Add the table described in the "New table" window. */
@@ -2226,6 +2240,8 @@
     }));
     const styles = Array.isArray(e.cellStyle) ? e.cellStyle : [];
     e.cellStyle = Array.from({ length: e.rows }, (_, r) => Array.from({ length: e.cols }, (__, c) => (styles[r] && styles[r][c]) || null));
+    const tags = Array.isArray(e.cellTags) ? e.cellTags : [];
+    e.cellTags = Array.from({ length: e.rows }, (_, r) => Array.from({ length: e.cols }, (__, c) => (tags[r] && tags[r][c]) || null));
   }
 
   /**
@@ -2287,6 +2303,7 @@
       const like = Math.min(Math.max(0, index - 1), e.rows - 1);
       e.cells.splice(index, 0, Array(e.cols).fill(""));
       e.cellStyle.splice(index, 0, Array(e.cols).fill(null));
+      e.cellTags.splice(index, 0, Array(e.cols).fill(null));
       sz.rows.splice(index, 0, sz.rows[like]);
       e.rows += 1;
       setTableSizes(e, sz.rows, null);
@@ -2294,6 +2311,7 @@
       const like = Math.min(Math.max(0, index - 1), e.cols - 1);
       e.cells.forEach((row) => row.splice(index, 0, ""));
       e.cellStyle.forEach((row) => row.splice(index, 0, null));
+      e.cellTags.forEach((row) => row.splice(index, 0, null));
       sz.cols.splice(index, 0, sz.cols[like]);
       e.cols += 1;
       setTableSizes(e, null, sz.cols);
@@ -2318,12 +2336,14 @@
     if (kind === "row") {
       e.cells.splice(index, 1);
       e.cellStyle.splice(index, 1);
+      e.cellTags.splice(index, 1);
       sz.rows.splice(index, 1);
       e.rows -= 1;
       setTableSizes(e, sz.rows, null);
     } else {
       e.cells.forEach((row) => row.splice(index, 1));
       e.cellStyle.forEach((row) => row.splice(index, 1));
+      e.cellTags.forEach((row) => row.splice(index, 1));
       sz.cols.splice(index, 1);
       e.cols -= 1;
       setTableSizes(e, null, sz.cols);
@@ -2409,14 +2429,35 @@
     const sz = R.tableSizes(e);
     const proxy = { text: e.cells[rg.r1][rg.c1], size: f.size, align: f.align, color: f.color, bg: f.bg || "none",
       bold: !!f.bold, italic: !!f.italic,
+      point: e.cellTags[rg.r1][rg.c1] ? e.cellTags[rg.r1][rg.c1].point : null,
+      colorRules: e.cellTags[rg.r1][rg.c1] ? clone(e.cellTags[rg.r1][rg.c1].colorRules || []) : [],
+      prefix: "",
       borderWidth: f.borderWidth === null ? (e.borderWidth === undefined ? 1 : e.borderWidth) : f.borderWidth,
       borderColor: f.borderColor === null ? (e.border && e.border !== "none" ? e.border : "#5b6b7d") : f.borderColor, rowH: Math.round(sz.rows[rg.r1] * 10) / 10, colW: Math.round(sz.cols[rg.c1] * 10) / 10 };
     const each = (fn) => { for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) fn(r, c); };
-    const defs = (one ? [["text", "text", "Cell text"]] : []).concat(CELL_FIELDS);
+    const tagDefs = [["-", "Live value (optional)"], ["point", "point", "Tag shown in the cell"]];
+    if (proxy.point) {
+      tagDefs.push(["colorRules", "rules", "Colour rules"],
+        ["-", "The cell text is a template: {value} is replaced by the tag value (without {value} the value follows the text)."]);
+    }
+    const defs = (one ? [["text", "text", "Cell text"]] : []).concat(tagDefs, [["-", "Format"]], CELL_FIELDS);
     defs.forEach((fd) => body.appendChild(field(proxy, fd, (prop) => {
       const v = proxy[prop];
       if (prop === "text") e.cells[rg.r1][rg.c1] = v;
-      else if (prop === "rowH" || prop === "colW") {
+      else if (prop === "point") {
+        each((r, c) => {
+          const old = e.cellTags[r][c];
+          e.cellTags[r][c] = v ? { point: v, colorRules: old ? old.colorRules || [] : [] } : null;
+        });
+        renderOne(e.id);
+        renderProps();
+        return;
+      } else if (prop === "colorRules") {
+        each((r, c) => { if (e.cellTags[r][c]) e.cellTags[r][c].colorRules = clone(v); });
+        renderOne(e.id);
+        renderProps();
+        return;
+      } else if (prop === "rowH" || prop === "colW") {
         if (!(v > 0)) return;
         const s2 = R.tableSizes(e);
         if (prop === "rowH") { for (let r = rg.r1; r <= rg.r2; r++) s2.rows[r] = v; setTableSizes(e, s2.rows, null); }
@@ -2902,7 +2943,7 @@
       }
     }
     const tags = {};
-    layout.elements.forEach((e) => ["point", "visPoint"].forEach((k) => { if (e[k] && data.points[e[k]]) tags[e[k]] = data.points[e[k]]; }));
+    layout.elements.forEach((e) => elementPoints(e).forEach((id) => { if (data.points[id]) tags[id] = data.points[id]; }));
     const screens = {};
     layout.elements.forEach((e) => { const d = e.link && data.dashboards.find((x) => x.id === e.link); if (d) screens[d.id] = d.name; });
     const meta = {

@@ -262,34 +262,87 @@
   }
 
   /**
+   * Tag bound to a table cell.
+   * @returns {?{point:number, colorRules:Array}}
+   */
+  function cellTag(e, r, c) {
+    const t = Array.isArray(e.cellTags) && Array.isArray(e.cellTags[r]) ? e.cellTags[r][c] : null;
+    return t && t.point ? t : null;
+  }
+
+  /**
+   * Text shown in a table cell.  For a cell bound to a tag the cell text is a
+   * template: "{value}" is replaced by the live value (without "{value}" the
+   * value follows the text).
+   * @param {Object} e Table element.
+   * @param {number} r Row.
+   * @param {number} c Column.
+   * @param {Object} ctx Render context.
+   * @param {?Object} v Live value of the cell's tag.
+   * @returns {string}
+   */
+  function cellText(e, r, c, ctx, v) {
+    const cells = Array.isArray(e.cells) ? e.cells : [];
+    const text = cells[r] && cells[r][c] !== undefined && cells[r][c] !== null ? String(cells[r][c]) : "";
+    const tag = cellTag(e, r, c);
+    if (!tag) return text;
+    const p = ctx && ctx.points ? ctx.points[tag.point] : null;
+    let val;
+    if (v) val = v.quality !== "good" ? "ERR" : String(v.display === undefined || v.display === null ? v.value : v.display);
+    else val = ctx && ctx.designer ? "⟨" + (p ? p.label : "?") + "⟩" : "—";
+    if (text.includes("{value}")) return text.split("{value}").join(val);
+    if (!text) return val;
+    return /\s$/.test(text) ? text + val : text + " " + val;
+  }
+
+  /**
+   * Cut a cell text to its column width.
+   * @returns {string}
+   */
+  function fitCellText(raw, width, size) {
+    const maxChars = Math.max(1, Math.floor((width - 8) / (size * 0.55)));
+    const chars = Array.from(String(raw).replace(/\n/g, " "));
+    return chars.length > maxChars ? chars.slice(0, Math.max(1, maxChars - 1)).join("") + "…" : chars.join("");
+  }
+
+  /**
    * Draw the cells of a table element.
    * @param {Element} g Element group.
-   * @param {Object} e Table element {rows, cols, cells, rowH, colW, cellStyle, header, …}.
+   * @param {Object} e Table element {rows, cols, cells, rowH, colW, cellStyle, cellTags, header, …}.
+   * @param {Object} ctx Render context.
    */
-  function drawTable(g, e) {
+  function drawTable(g, e, ctx) {
     const rows = Math.max(1, e.rows || 1), cols = Math.max(1, e.cols || 1);
     const sz = tableSizes(e);
     const bw = e.borderWidth === undefined ? 1 : e.borderWidth;
     svgEl("rect", { class: "hmi-table-bg", width: e.w, height: e.h, fill: paint(e.bg) }, g);
     if (e.header) svgEl("rect", { class: "hmi-table-head", width: e.w, height: sz.rows[0], fill: paint(e.headerBg) }, g);
-    const cells = Array.isArray(e.cells) ? e.cells : [];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const f = cellFormat(e, r, c);
+        const tag = cellTag(e, r, c);
         const x0 = sz.x[c], y0 = sz.y[r], cw = sz.cols[c], rh = sz.rows[r];
-        if (f.bg && f.bg !== "none") svgEl("rect", { class: "hmi-table-cell-bg", x: x0, y: y0, width: cw, height: rh, fill: paint(f.bg) }, g);
-        const raw = cells[r] && cells[r][c] !== undefined && cells[r][c] !== null ? String(cells[r][c]) : "";
-        if (!raw) continue;
-        const maxChars = Math.max(1, Math.floor((cw - 8) / (f.size * 0.55)));
-        const chars = Array.from(raw.replace(/\n/g, " "));
-        const text = chars.length > maxChars ? chars.slice(0, Math.max(1, maxChars - 1)).join("") + "…" : chars.join("");
+        if ((f.bg && f.bg !== "none") || tag) {
+          const bg = svgEl("rect", { class: "hmi-table-cell-bg", x: x0, y: y0, width: cw, height: rh, fill: paint(f.bg) }, g);
+          bg.dataset.row = r;
+          bg.dataset.col = c;
+        }
+        const raw = cellText(e, r, c, ctx, null);
+        if (!raw && !tag) continue;
+        const text = fitCellText(raw, cw, f.size);
         const x = f.align === "middle" ? x0 + cw / 2 : f.align === "end" ? x0 + cw - 4 : x0 + 4;
         const t = addText(g, text, { x: x, y: y0 + rh / 2, size: f.size, color: f.color,
           anchor: f.align, bold: f.bold, italic: f.italic, font: e.font || "sans", baseline: "central" });
         t.classList.add("hmi-table-text");
         t.dataset.row = r;
         t.dataset.col = c;
-        if (text !== raw) svgEl("title", {}, t).textContent = raw;
+        if (tag) {
+          t.classList.add("hmi-table-live");
+          const p = ctx && ctx.points ? ctx.points[tag.point] : null;
+          svgEl("title", {}, t).textContent = p ? p.label + " (" + p.plc + " " + p.address + ")" : raw;
+        } else if (text !== raw) {
+          svgEl("title", {}, t).textContent = raw;
+        }
       }
     }
     if (bw > 0 && e.border !== "none") {
@@ -368,8 +421,8 @@
       const t = addText(g, fitValueText(valuePlaceholder(e, ctx), e), { x: x, y: e.h / 2, size: e.size, color: e.color, anchor: e.align, bold: e.bold, font: "mono", baseline: "central" });
       t.classList.add("hmi-value-text");
     },
-    table(g, e) {
-      drawTable(g, e);
+    table(g, e, ctx) {
+      drawTable(g, e, ctx);
     },
     lamp(g, e) {
       svgEl("ellipse", { class: "hmi-lamp-shape", cx: e.w / 2, cy: e.h / 2, rx: e.w / 2, ry: e.h / 2, fill: paint(e.offColor), stroke: paint(e.stroke), "stroke-width": 2 }, g);
@@ -490,6 +543,7 @@
       if (e.vis === "tag" && nodes[e.id]) {
         nodes[e.id].classList.toggle("hmi-vis-off", !isVisible(e, values[String(e.visPoint)]));
       }
+      if (e.type === "table") { if (nodes[e.id] && Array.isArray(e.cellTags)) applyTableValues(nodes[e.id], e, values, ctx); return; }
       if (!e.point) return;
       const g = nodes[e.id];
       const v = values[String(e.point)];
@@ -574,6 +628,51 @@
   }
 
   /**
+   * Show live values in the table cells that are bound to tags (text, colour rules, tooltip).
+   * @param {SVGGElement} g Table group.
+   * @param {Object} e Table element.
+   * @param {Object} values Live values by tag id.
+   * @param {Object} ctx Render context.
+   */
+  function applyTableValues(g, e, values, ctx) {
+    const sz = tableSizes(e);
+    for (let r = 0; r < e.rows; r++) {
+      for (let c = 0; c < e.cols; c++) {
+        const tag = cellTag(e, r, c);
+        const v = tag && values[String(tag.point)];
+        if (!v) continue;
+        const sel = '[data-row="' + r + '"][data-col="' + c + '"]';
+        const t = g.querySelector(".hmi-table-live" + sel);
+        if (!t) continue;
+        const f = cellFormat(e, r, c);
+        const bad = v.quality !== "good";
+        const raw = cellText(e, r, c, ctx, v);
+        t.textContent = fitCellText(raw, sz.cols[c], f.size);
+        const p = ctx && ctx.points ? ctx.points[tag.point] : null;
+        svgEl("title", {}, t).textContent = (p ? p.label + ": " : "") + (bad ? "ERROR " + (v.error || "") : raw)
+          + (v.stale ? " (last value – PLC reconnecting)" : "");
+        const rule = bad ? null : (tag.colorRules || []).find((x) => ruleMatches(x, v)) || null;
+        t.setAttribute("fill", paint(bad ? "#8b98a8" : rule && rule.color ? rule.color : f.color));
+        t.classList.toggle("hmi-blink-el", !!(rule && rule.blink));
+        const bg = g.querySelector(".hmi-table-cell-bg" + sel);
+        if (bg) bg.setAttribute("fill", paint(rule && rule.bg && rule.bg !== "none" ? rule.bg : f.bg));
+        let frame = g.querySelector(".hmi-table-live-frame" + sel);
+        if (rule && rule.frame) {
+          if (!frame) {
+            frame = svgEl("rect", { class: "hmi-table-live-frame", x: sz.x[c] + 1, y: sz.y[r] + 1, width: Math.max(1, sz.cols[c] - 2),
+              height: Math.max(1, sz.rows[r] - 2), fill: "none", "stroke-width": 2 }, g);
+            frame.dataset.row = r;
+            frame.dataset.col = c;
+          }
+          frame.setAttribute("stroke", paint(rule.color || "#e74c3c"));
+        } else if (frame) {
+          frame.remove();
+        }
+      }
+    }
+  }
+
+  /**
    * Evaluate an element's visibility rule against a tag value.
    * Unknown or bad values hide the element.
    * @param {Object} e Element with visOp / visValue.
@@ -602,5 +701,5 @@
   }
 
   window.HMIRender = { renderLayout, createNode, applyValues, urlFor, svgEl, isOn, isVisible, paint,
-    colorRules, ruleMatches, matchColorRule, fitValueText, tableSizes, cellFormat };
+    colorRules, ruleMatches, matchColorRule, fitValueText, tableSizes, cellFormat, cellText };
 })();

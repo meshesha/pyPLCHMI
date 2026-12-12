@@ -197,3 +197,23 @@ def test_table_sizes_and_cell_styles():
     assert framed["cellStyle"] == [[{"borderWidth": 20, "borderColor": "#00ff00"}]]
     plain = clean([{"type": "table", "rows": 2, "cols": 2, "rowH": [10], "cellStyle": [[{}, {"color": "bad"}]]}])["elements"][0]
     assert plain["rowH"] is None and plain["cellStyle"] is None
+
+
+def test_table_cell_tags():
+    """Cells can show a tag of the screen (with colour rules); unknown tags are unbound."""
+    el = clean([{"type": "table", "rows": 2, "cols": 2, "cellTags": [
+        [{"point": 1, "colorRules": [{"op": "gt", "value": 5, "color": "#ff0000"}]}, {"point": 99}],
+        [None, {"point": "2"}]]}])["elements"][0]
+    assert el["cellTags"][0][0]["point"] == 1 and el["cellTags"][0][0]["colorRules"][0]["value"] == 5.0
+    assert el["cellTags"][0][1] is None and el["cellTags"][1][0] is None
+    assert el["cellTags"][1][1] == {"point": 2, "colorRules": []}
+    assert referenced_points({"elements": [el]}) == {1, 2}
+    assert clean([{"type": "table", "cellTags": [[{"point": 99}]]}])["elements"][0]["cellTags"] is None
+
+
+def test_remap_points_cells():
+    """Tag ids of cells are remapped like the element's own tag (SVG import)."""
+    from app.dashboards.layout import remap_points
+    el = {"type": "table", "point": None, "cellTags": [[{"point": 5}, None], [{"point": 6}]]}
+    out = remap_points(el, {5: 50}.get)
+    assert out["cellTags"] == [[{"point": 50}, None], [None]] and el["cellTags"][0][0]["point"] == 5

@@ -229,10 +229,11 @@ ELEMENT_SPECS: dict[str, dict] = {
              "point": _ref("point"), "onColor": _color("#2ecc71"), "offColor": _color("#cfd8e3")},
     # Static table; ``cells`` is a rows x cols list of strings (see :func:`_clean_cells`),
     # ``rowH`` / ``colW`` relative row heights / column widths (``None`` = equal) and
-    # ``cellStyle`` per-cell formatting overrides (see :func:`_clean_cell_styles`).
+    # ``cellStyle`` per-cell formatting overrides (see :func:`_clean_cell_styles`) and
+    # ``cellTags`` live tag values shown in cells (see :func:`_clean_cell_tags`).
     "table": {**_COMMON, "rows": _num(1, MAX_TABLE_ROWS, 3), "cols": _num(1, MAX_TABLE_COLS, 3),
               "cells": ("cells", None), "rowH": ("cells", None), "colW": ("cells", None),
-              "cellStyle": ("cells", None), "header": _bool(True), "size": _num(4, 200, 14),
+              "cellStyle": ("cells", None), "cellTags": ("cells", None), "header": _bool(True), "size": _num(4, 200, 14),
               "color": _color("#e6edf3"), "headerColor": _color("#ffffff"), "bg": _color("#0d1015"),
               "headerBg": _color("#2b3440"), "border": _color("#5b6b7d"), "borderWidth": _num(0, 20, 1),
               "bold": _bool(), "align": _choice(("start", "middle", "end"), "start"),
@@ -527,6 +528,80 @@ def _clean_cell_styles(value, rows: int, cols: int) -> list | None:
     return out if used else None
 
 
+def _clean_cell_tags(value, rows: int, cols: int, refs: dict) -> list | None:
+    """Validate the tags bound to table cells.
+
+    A bound cell shows the tag's live value: its text is a template where
+    ``{value}`` stands for the value (without ``{value}`` the value follows the
+    text).  Each entry is ``{"point": id, "colorRules": [...]}`` or ``None``.
+
+    Args:
+        value: Raw rows x cols list from the client.
+        rows: Number of rows.
+        cols: Number of columns.
+        refs: Valid reference ids (only the screen's own tags may be bound).
+
+    Returns:
+        A rows x cols list, or ``None`` when no cell is bound.
+    """
+    if not isinstance(value, list):
+        return None
+    out, used = [], False
+    for r in range(rows):
+        src = value[r] if r < len(value) and isinstance(value[r], list) else []
+        row = []
+        for c in range(cols):
+            raw = src[c] if c < len(src) else None
+            point = _clean_value(_ref("point"), raw.get("point"), refs) if isinstance(raw, dict) else None
+            if point is None:
+                row.append(None)
+                continue
+            row.append({"point": point, "colorRules": _clean_rules(raw.get("colorRules"))})
+            used = True
+        out.append(row)
+    return out if used else None
+
+
+def element_point_ids(el: dict) -> set:
+    """Every data point an element uses: its tag, its visibility tag and the tags of table cells.
+
+    Args:
+        el: A layout element.
+
+    Returns:
+        Set of data point ids.
+    """
+    ids = {el[prop] for prop in ("point", "visPoint") if el.get(prop)}
+    for row in el.get("cellTags") or []:
+        for cell in row or []:
+            if isinstance(cell, dict) and cell.get("point"):
+                ids.add(cell["point"])
+    return ids
+
+
+def remap_points(el: dict, mapping) -> dict:
+    """Replace the data point ids of an element (tag, visibility tag, table cells).
+
+    Args:
+        el: A layout element (not changed).
+        mapping: ``function(old_id) -> new_id or None``.
+
+    Returns:
+        A copy with the new ids (cells whose tag maps to ``None`` are unbound).
+    """
+    el = dict(el)
+    for prop in ("point", "visPoint"):
+        if prop in el:
+            el[prop] = mapping(el.get(prop)) if el.get(prop) is not None else None
+    if isinstance(el.get("cellTags"), list):
+        def cell_copy(cell):
+            new = mapping(cell.get("point")) if isinstance(cell, dict) and cell.get("point") is not None else None
+            return {**cell, "point": new} if new is not None else None
+
+        el["cellTags"] = [[cell_copy(cell) for cell in (row if isinstance(row, list) else [])] for row in el["cellTags"]]
+    return el
+
+
 def _bbox(points: list) -> tuple:
     """Bounding box of a point list.
 
@@ -569,6 +644,7 @@ def sanitize_element(raw: dict, refs: dict) -> dict | None:
         el["rowH"] = _clean_sizes(el["rowH"], el["rows"])
         el["colW"] = _clean_sizes(el["colW"], el["cols"])
         el["cellStyle"] = _clean_cell_styles(el["cellStyle"], el["rows"], el["cols"])
+        el["cellTags"] = _clean_cell_tags(el["cellTags"], el["rows"], el["cols"], refs)
     if etype in ("line", "pipe"):
         if el["points"] is None:
             return None
@@ -660,7 +736,5 @@ def referenced_points(layout: dict) -> set:
     """
     ids = set()
     for el in layout.get("elements", []):
-        for prop in ("point", "visPoint"):
-            if el.get(prop):
-                ids.add(el[prop])
+        ids |= element_point_ids(el)
     return ids

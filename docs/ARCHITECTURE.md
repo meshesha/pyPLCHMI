@@ -483,7 +483,11 @@ so *Current search / filter* matches the table exactly.
   borderColor}` overrides – a cell with its own line is framed over the grid,
   `HMIRender.cellFormat`). Inserting a row/column grows the element; dragging a border
   (`state.drag.mode = "tborder"`) resizes that row/column. `state.cell` = selected cell
-  range of the selected table (click / Shift+click). Cells are edited with an HTML `<input>`
+  range of the selected table (click / Shift+click). `cellTags` (rows x cols of `null` or
+  `{point, colorRules}`) binds cells to tags; the cell text is a template with `{value}`
+  (`HMIRender.cellText`, live update in `applyTableValues`). Tags of cells count in
+  `layout.element_point_ids` / `referenced_points`, `remap_points` (SVG import), faceplate
+  `substitute_layout` and the designer's copy/paste/export (`elementPoints`). Cells are edited with an HTML `<input>`
   placed over the cell (double-click) and via the context menu (`tableMenu`).
 * **Long texts in value boxes** – `HMIRender.fitValueText` cuts the (monospace) text to
   the box width with "…"; the full tag name stays in the `<title>` tooltip and the

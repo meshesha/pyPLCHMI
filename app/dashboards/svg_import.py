@@ -32,7 +32,7 @@ from xml.etree import ElementTree
 
 from app.assets.folders import FolderError, normalize_path, store_asset
 from app.assets.storage import AssetError, delete_file
-from app.dashboards.layout import CANVAS_SPEC, LayoutError, sanitize_layout
+from app.dashboards.layout import CANVAS_SPEC, LayoutError, remap_points, sanitize_layout
 from app.extensions import db
 from app.models import PLC, Asset, Dashboard, DataPoint
 from app.plc.addressing import AddressError
@@ -317,9 +317,7 @@ def _restore(meta: dict, filename: str, user, report: ImportReport) -> None:
     for el in layout.get("elements") or []:
         if not isinstance(el, dict):
             continue
-        el = dict(el)
-        for prop in ("point", "visPoint"):
-            el[prop] = remap(el.get(prop), tag_map)
+        el = remap_points(el, lambda v: remap(v, tag_map))
         el["asset"] = remap(el.get("asset"), asset_map)
         el["link"] = remap(el.get("link"), screen_map)
         elements.append(el)

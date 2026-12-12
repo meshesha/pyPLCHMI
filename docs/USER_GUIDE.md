@@ -551,7 +551,7 @@ Double-click a selected pipe to add a bend, Alt+click a bend to remove it.
 | Lamp | ON/OFF colour, optional blinking |
 | Level bar | vertical/horizontal bar between min and max |
 | Button | `toggle` (invert BOOL), `set` (write a fixed value), `input` (operator types a value), `momentary` (TRUE while pressed, FALSE on release), `link` |
-| Table | static grid of texts (no tag) – see *Tables* below |
+| Table | grid of texts; any cell can show a tag's live value (with colour rules) – see *Tables* below |
 
 **Value colour rules** – select a PLC value and press *Edit colour rules…* in the
 properties panel. The window shows a table with one rule per row: a condition
@@ -578,6 +578,13 @@ whole range at once; *Clear cell formatting* goes back to the table's settings. 
 *Table properties* (or Esc) to return to the colours, font, grid lines and alignment of the
 whole table. The right-click menu groups *Insert*, *Delete row / column*, *Order* and
 *Lock and visibility* in sub-menus.
+
+A cell can show a **live tag value**: select the cell and choose *Tag shown in the cell*.
+The cell text becomes a template – `{value}` is replaced by the value (formatted with the
+tag's decimals and unit), e.g. `Temp: {value}`; without `{value}` the value follows the
+text, and an empty cell shows just the value. *Colour rules* (the same table as for PLC
+values) colour the cell's text / background, draw a frame or blink by value or text.
+Hovering the cell shows the tag name and value.
 
 Any element can also **open another screen** when clicked (*Click opens screen*) –
 build a site map → building → floor → room drill-down that way. A floor plan can
