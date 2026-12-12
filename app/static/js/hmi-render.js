@@ -116,6 +116,258 @@
     return (e.prefix || "") + (ctx.designer ? "⟨" + p.label + "⟩" : "—");
   }
 
+  /** Average advance of one monospace character, in font-size units (Consolas 0.55, SF Mono/Menlo 0.6). */
+  const MONO_CHAR = 0.6;
+
+  /**
+   * Shorten a text so that it fits in a value box (monospace font) and end it with "…".
+   * The full text stays available in the element's tooltip.
+   * @param {string} text Text.
+   * @param {Object} e Value element (w, size).
+   * @returns {string}
+   */
+  function fitValueText(text, e) {
+    const s = String(text);
+    const room = Math.max(0, (e.w || 0) - 16);  // 8 units of padding on each side
+    const max = Math.floor(room / ((e.size || 16) * MONO_CHAR));
+    const chars = Array.from(s);  // count code points, not UTF-16 units
+    if (chars.length <= max) return s;
+    return max <= 1 ? "…" : chars.slice(0, max - 1).join("") + "…";
+  }
+
+  /** Comparison operators of the value colour rules (``colorRules``) that need a number. */
+  const NUMERIC_RULE_OPS = new Set(["between", "lt", "le", "gt", "ge"]);
+  const TRUE_WORDS = ["1", "true", "on", "yes"], FALSE_WORDS = ["0", "false", "off", "no"];
+
+  /**
+   * Colour rules of a value element.  Screens saved before the rule table had
+   * one alarm range (``lo`` / ``hi`` / ``alarmColor``); it is read as two rules.
+   * @param {Object} e Value element.
+   * @returns {Array<Object>} Rules {op, value, to, color, bg, frame, blink}; the first match wins.
+   */
+  function colorRules(e) {
+    if (Array.isArray(e.colorRules)) return e.colorRules;
+    const rules = [];
+    const color = e.alarmColor || "#e74c3c";
+    if (e.lo !== null && e.lo !== undefined && e.lo !== "") rules.push({ op: "lt", value: Number(e.lo), color: color, bg: "none", frame: true, blink: false });
+    if (e.hi !== null && e.hi !== undefined && e.hi !== "") rules.push({ op: "gt", value: Number(e.hi), color: color, bg: "none", frame: true, blink: false });
+    return rules;
+  }
+
+  /**
+   * Tell whether a live value satisfies one colour rule.
+   * Numeric conditions use the tag value as a number; "=", "≠" and "contains"
+   * compare numbers as numbers and anything else as text (trimmed, ignoring
+   * case – the raw value or the displayed text, e.g. a BOOL's "Text when TRUE").
+   * @param {Object} r Rule.
+   * @param {{value:*, display:string}} v Live value.
+   * @returns {boolean}
+   */
+  function ruleMatches(r, v) {
+    const val = v.value;
+    if (val === null || val === undefined) return false;
+    if (NUMERIC_RULE_OPS.has(r.op)) {
+      const n = typeof val === "boolean" ? (val ? 1 : 0) : typeof val === "number" ? val : parseFloat(val);
+      if (Number.isNaN(n)) return false;
+      const a = r.value === null || r.value === undefined || r.value === "" ? NaN : Number(r.value);
+      if (r.op === "between") {
+        const b = r.to === null || r.to === undefined || r.to === "" ? NaN : Number(r.to);
+        if (Number.isNaN(a) && Number.isNaN(b)) return false;
+        const lo = Number.isNaN(a) ? -Infinity : Number.isNaN(b) ? a : Math.min(a, b);
+        const hi = Number.isNaN(b) ? Infinity : Number.isNaN(a) ? b : Math.max(a, b);
+        return n >= lo && n <= hi;
+      }
+      if (Number.isNaN(a)) return false;
+      return { lt: n < a, le: n <= a, gt: n > a, ge: n >= a }[r.op];
+    }
+    const want = String(r.value === null || r.value === undefined ? "" : r.value).trim().toLowerCase();
+    const shown = String(v.display === undefined || v.display === null ? "" : v.display).trim().toLowerCase();
+    let eq;
+    if (typeof val === "number") {
+      const b = want === "" ? NaN : Number(want);
+      eq = (!Number.isNaN(b) && Math.abs(val - b) <= 1e-9 * Math.max(1, Math.abs(b))) || shown === want;
+    } else if (typeof val === "boolean") {
+      eq = (TRUE_WORDS.includes(want) && val) || (FALSE_WORDS.includes(want) && !val) || shown === want;
+    } else {
+      eq = String(val).trim().toLowerCase() === want || shown === want;
+    }
+    if (r.op === "eq") return eq;
+    if (r.op === "ne") return !eq;
+    if (r.op === "contains") {
+      if (want === "") return false;
+      return String(val).toLowerCase().includes(want) || shown.includes(want);
+    }
+    return false;
+  }
+
+  /**
+   * First colour rule matching a value.
+   * @param {Object} e Value element.
+   * @param {Object} v Live value.
+   * @returns {?Object} The rule, or null.
+   */
+  function matchColorRule(e, v) {
+    return colorRules(e).find((r) => ruleMatches(r, v)) || null;
+  }
+
+  /**
+   * Scale a list of sizes (row heights / column widths) to a total.
+   * Missing or invalid lists give equal sizes; the stored sizes are relative,
+   * so resizing the whole table with its handles keeps the proportions.
+   * @param {?number[]} list Stored sizes.
+   * @param {number} n Number of rows/columns.
+   * @param {number} total Total size (element height/width).
+   * @returns {number[]}
+   */
+  function scaleSizes(list, n, total) {
+    const ok = Array.isArray(list) && list.length === n && list.every((v) => typeof v === "number" && v > 0);
+    const src = ok ? list : Array(n).fill(1);
+    const sum = src.reduce((a, b) => a + b, 0);
+    return src.map((v) => (v / sum) * total);
+  }
+
+  /**
+   * Row heights and column widths of a table in its own (unrotated) coordinates.
+   * @param {Object} e Table element.
+   * @returns {{rows: number[], cols: number[], y: number[], x: number[]}} Sizes and start offsets (x/y have n+1 entries).
+   */
+  function tableSizes(e) {
+    const rows = Math.max(1, e.rows || 1), cols = Math.max(1, e.cols || 1);
+    const rh = scaleSizes(e.rowH, rows, e.h), cw = scaleSizes(e.colW, cols, e.w);
+    /** @returns {number[]} Start offsets (running sums, n+1 entries). */
+    const acc = (arr) => arr.reduce((out, v) => { out.push(out[out.length - 1] + v); return out; }, [0]);
+    return { rows: rh, cols: cw, y: acc(rh), x: acc(cw) };
+  }
+
+  /**
+   * Formatting of one cell: table defaults, header row, then the cell's own overrides.
+   * @param {Object} e Table element.
+   * @param {number} r Row.
+   * @param {number} c Column.
+   * @returns {{size:number, color:string, bg:?string, align:string, bold:boolean, italic:boolean}}
+   */
+  function cellFormat(e, r, c) {
+    const head = !!e.header && r === 0;
+    const own = (Array.isArray(e.cellStyle) && Array.isArray(e.cellStyle[r]) && e.cellStyle[r][c]) || {};
+    /** @returns {*} The cell's own value of k, else dflt. */
+    const pick = (k, dflt) => (own[k] === undefined || own[k] === null ? dflt : own[k]);
+    return {
+      size: pick("size", e.size || 14),
+      color: pick("color", head ? (e.headerColor || e.color) : e.color),
+      bg: pick("bg", null),
+      align: pick("align", e.align || "start"),
+      bold: pick("bold", head || !!e.bold),
+      italic: pick("italic", false),
+      borderWidth: pick("borderWidth", null),  // own frame of the cell (null = table grid only)
+      borderColor: pick("borderColor", null),
+    };
+  }
+
+  /**
+   * Tag bound to a table cell.
+   * @returns {?{point:number, colorRules:Array}}
+   */
+  function cellTag(e, r, c) {
+    const t = Array.isArray(e.cellTags) && Array.isArray(e.cellTags[r]) ? e.cellTags[r][c] : null;
+    return t && t.point ? t : null;
+  }
+
+  /**
+   * Text shown in a table cell.  For a cell bound to a tag the cell text is a
+   * template: "{value}" is replaced by the live value (without "{value}" the
+   * value follows the text).
+   * @param {Object} e Table element.
+   * @param {number} r Row.
+   * @param {number} c Column.
+   * @param {Object} ctx Render context.
+   * @param {?Object} v Live value of the cell's tag.
+   * @returns {string}
+   */
+  function cellText(e, r, c, ctx, v) {
+    const cells = Array.isArray(e.cells) ? e.cells : [];
+    const text = cells[r] && cells[r][c] !== undefined && cells[r][c] !== null ? String(cells[r][c]) : "";
+    const tag = cellTag(e, r, c);
+    if (!tag) return text;
+    const p = ctx && ctx.points ? ctx.points[tag.point] : null;
+    let val;
+    if (v) val = v.quality !== "good" ? "ERR" : String(v.display === undefined || v.display === null ? v.value : v.display);
+    else val = ctx && ctx.designer ? "⟨" + (p ? p.label : "?") + "⟩" : "—";
+    if (text.includes("{value}")) return text.split("{value}").join(val);
+    if (!text) return val;
+    return /\s$/.test(text) ? text + val : text + " " + val;
+  }
+
+  /**
+   * Cut a cell text to its column width.
+   * @returns {string}
+   */
+  function fitCellText(raw, width, size) {
+    const maxChars = Math.max(1, Math.floor((width - 8) / (size * 0.55)));
+    const chars = Array.from(String(raw).replace(/\n/g, " "));
+    return chars.length > maxChars ? chars.slice(0, Math.max(1, maxChars - 1)).join("") + "…" : chars.join("");
+  }
+
+  /**
+   * Draw the cells of a table element.
+   * @param {Element} g Element group.
+   * @param {Object} e Table element {rows, cols, cells, rowH, colW, cellStyle, cellTags, header, …}.
+   * @param {Object} ctx Render context.
+   */
+  function drawTable(g, e, ctx) {
+    const rows = Math.max(1, e.rows || 1), cols = Math.max(1, e.cols || 1);
+    const sz = tableSizes(e);
+    const bw = e.borderWidth === undefined ? 1 : e.borderWidth;
+    svgEl("rect", { class: "hmi-table-bg", width: e.w, height: e.h, fill: paint(e.bg) }, g);
+    if (e.header) svgEl("rect", { class: "hmi-table-head", width: e.w, height: sz.rows[0], fill: paint(e.headerBg) }, g);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const f = cellFormat(e, r, c);
+        const tag = cellTag(e, r, c);
+        const x0 = sz.x[c], y0 = sz.y[r], cw = sz.cols[c], rh = sz.rows[r];
+        if ((f.bg && f.bg !== "none") || tag) {
+          const bg = svgEl("rect", { class: "hmi-table-cell-bg", x: x0, y: y0, width: cw, height: rh, fill: paint(f.bg) }, g);
+          bg.dataset.row = r;
+          bg.dataset.col = c;
+        }
+        const raw = cellText(e, r, c, ctx, null);
+        if (!raw && !tag) continue;
+        const text = fitCellText(raw, cw, f.size);
+        const x = f.align === "middle" ? x0 + cw / 2 : f.align === "end" ? x0 + cw - 4 : x0 + 4;
+        const t = addText(g, text, { x: x, y: y0 + rh / 2, size: f.size, color: f.color,
+          anchor: f.align, bold: f.bold, italic: f.italic, font: e.font || "sans", baseline: "central" });
+        t.classList.add("hmi-table-text");
+        t.dataset.row = r;
+        t.dataset.col = c;
+        if (tag) {
+          t.classList.add("hmi-table-live");
+          const p = ctx && ctx.points ? ctx.points[tag.point] : null;
+          svgEl("title", {}, t).textContent = p ? p.label + " (" + p.plc + " " + p.address + ")" : raw;
+        } else if (text !== raw) {
+          svgEl("title", {}, t).textContent = raw;
+        }
+      }
+    }
+    if (bw > 0 && e.border !== "none") {
+      const d = [];
+      for (let c = 1; c < cols; c++) d.push("M" + sz.x[c] + " 0V" + e.h);
+      for (let r = 1; r < rows; r++) d.push("M0 " + sz.y[r] + "H" + e.w);
+      if (d.length) svgEl("path", { class: "hmi-table-grid", d: d.join(""), fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
+      svgEl("rect", { class: "hmi-table-frame", width: e.w, height: e.h, fill: "none", stroke: paint(e.border), "stroke-width": bw }, g);
+    }
+    // Cells with their own line thickness / colour get a frame drawn over the grid.
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const f = cellFormat(e, r, c);
+        if (f.borderWidth === null && f.borderColor === null) continue;
+        const w = f.borderWidth === null ? bw : f.borderWidth;
+        const color = f.borderColor === null ? e.border : f.borderColor;
+        if (!(w > 0) || !color || color === "none") continue;
+        svgEl("rect", { class: "hmi-table-cell-frame", x: sz.x[c], y: sz.y[r], width: sz.cols[c], height: sz.rows[r],
+          fill: "none", stroke: paint(color), "stroke-width": w }, g);
+      }
+    }
+  }
+
   const ICON_SHAPES = new Set(["path", "circle", "ellipse", "rect", "line", "polyline", "polygon"]);
 
   /** Element type → function(group, element, ctx) drawing it in local coordinates. */
@@ -168,8 +420,11 @@
     value(g, e, ctx) {
       svgEl("rect", { class: "hmi-value-box", width: e.w, height: e.h, rx: 4, fill: paint(e.bg), stroke: paint(e.border), "stroke-width": 1.5 }, g);
       const x = e.align === "middle" ? e.w / 2 : e.align === "end" ? e.w - 8 : 8;
-      const t = addText(g, valuePlaceholder(e, ctx), { x: x, y: e.h / 2, size: e.size, color: e.color, anchor: e.align, bold: e.bold, font: "mono", baseline: "central" });
+      const t = addText(g, fitValueText(valuePlaceholder(e, ctx), e), { x: x, y: e.h / 2, size: e.size, color: e.color, anchor: e.align, bold: e.bold, font: "mono", baseline: "central" });
       t.classList.add("hmi-value-text");
+    },
+    table(g, e, ctx) {
+      drawTable(g, e, ctx);
     },
     lamp(g, e) {
       svgEl("ellipse", { class: "hmi-lamp-shape", cx: e.w / 2, cy: e.h / 2, rx: e.w / 2, ry: e.h / 2, fill: paint(e.offColor), stroke: paint(e.stroke), "stroke-width": 2 }, g);
@@ -290,6 +545,7 @@
       if (e.vis === "tag" && nodes[e.id]) {
         nodes[e.id].classList.toggle("hmi-vis-off", !isVisible(e, values[String(e.visPoint)]));
       }
+      if (e.type === "table") { if (nodes[e.id] && Array.isArray(e.cellTags)) applyTableValues(nodes[e.id], e, values, ctx); return; }
       if (!e.point) return;
       const g = nodes[e.id];
       const v = values[String(e.point)];
@@ -333,10 +589,14 @@
         }
         case "value": {
           const t = g.querySelector(".hmi-value-text");
-          t.textContent = (e.prefix || "") + (bad ? "ERR" : v.display);
-          const alarm = typeof v.value === "number" && ((e.lo !== null && e.lo !== undefined && v.value < e.lo) || (e.hi !== null && e.hi !== undefined && v.value > e.hi));
-          t.setAttribute("fill", paint(alarm ? e.alarmColor : e.color));
-          g.classList.toggle("hmi-alarm", !!alarm);
+          t.textContent = fitValueText((e.prefix || "") + (bad ? "ERR" : v.display), e);
+          const rule = bad ? null : matchColorRule(e, v);
+          t.setAttribute("fill", paint(rule && rule.color ? rule.color : e.color));
+          const boxBg = g.querySelector(".hmi-value-box");
+          if (boxBg) boxBg.setAttribute("fill", paint(rule && rule.bg && rule.bg !== "none" ? rule.bg : e.bg));
+          g.classList.toggle("hmi-alarm", !!(rule && rule.frame));
+          if (rule && rule.frame) g.style.setProperty("--hmi-frame", paint(rule.color || "#e74c3c"));
+          g.classList.toggle("hmi-blink-el", !!(rule && rule.blink));
           break;
         }
         case "lamp":
@@ -370,6 +630,51 @@
   }
 
   /**
+   * Show live values in the table cells that are bound to tags (text, colour rules, tooltip).
+   * @param {SVGGElement} g Table group.
+   * @param {Object} e Table element.
+   * @param {Object} values Live values by tag id.
+   * @param {Object} ctx Render context.
+   */
+  function applyTableValues(g, e, values, ctx) {
+    const sz = tableSizes(e);
+    for (let r = 0; r < e.rows; r++) {
+      for (let c = 0; c < e.cols; c++) {
+        const tag = cellTag(e, r, c);
+        const v = tag && values[String(tag.point)];
+        if (!v) continue;
+        const sel = '[data-row="' + r + '"][data-col="' + c + '"]';
+        const t = g.querySelector(".hmi-table-live" + sel);
+        if (!t) continue;
+        const f = cellFormat(e, r, c);
+        const bad = v.quality !== "good";
+        const raw = cellText(e, r, c, ctx, v);
+        t.textContent = fitCellText(raw, sz.cols[c], f.size);
+        const p = ctx && ctx.points ? ctx.points[tag.point] : null;
+        svgEl("title", {}, t).textContent = (p ? p.label + ": " : "") + (bad ? "ERROR " + (v.error || "") : raw)
+          + (v.stale ? " (last value – PLC reconnecting)" : "");
+        const rule = bad ? null : (tag.colorRules || []).find((x) => ruleMatches(x, v)) || null;
+        t.setAttribute("fill", paint(bad ? "#8b98a8" : rule && rule.color ? rule.color : f.color));
+        t.classList.toggle("hmi-blink-el", !!(rule && rule.blink));
+        const bg = g.querySelector(".hmi-table-cell-bg" + sel);
+        if (bg) bg.setAttribute("fill", paint(rule && rule.bg && rule.bg !== "none" ? rule.bg : f.bg));
+        let frame = g.querySelector(".hmi-table-live-frame" + sel);
+        if (rule && rule.frame) {
+          if (!frame) {
+            frame = svgEl("rect", { class: "hmi-table-live-frame", x: sz.x[c] + 1, y: sz.y[r] + 1, width: Math.max(1, sz.cols[c] - 2),
+              height: Math.max(1, sz.rows[r] - 2), fill: "none", "stroke-width": 2 }, g);
+            frame.dataset.row = r;
+            frame.dataset.col = c;
+          }
+          frame.setAttribute("stroke", paint(rule.color || "#e74c3c"));
+        } else if (frame) {
+          frame.remove();
+        }
+      }
+    }
+  }
+
+  /**
    * Evaluate an element's visibility rule against a tag value.
    * Unknown or bad values hide the element.
    * @param {Object} e Element with visOp / visValue.
@@ -397,5 +702,6 @@
     }
   }
 
-  window.HMIRender = { renderLayout, createNode, applyValues, urlFor, svgEl, isOn, isVisible, paint };
+  window.HMIRender = { renderLayout, createNode, applyValues, urlFor, svgEl, isOn, isVisible, paint,
+    colorRules, ruleMatches, matchColorRule, fitValueText, tableSizes, cellFormat, cellText };
 })();

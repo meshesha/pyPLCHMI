@@ -547,10 +547,44 @@ Double-click a selected pipe to add a bend, Alt+click a bend to remove it.
 | Room / zone / wall | fill (or line) colour switches between *ON* and *OFF* colours – e.g. alarm or occupancy |
 | Pipe | animated flow while the tag is ON |
 | Symbol | ON → rotor spins (fan, pump, AC), flame/glow/blink appears, accent colour changes; Tank/Battery show a numeric level between *min* and *max* |
-| PLC value | formatted value with unit; optional low/high alarm limits turn it red |
+| PLC value | formatted value with unit (a name or value too long for the box ends with "…"; hover shows it in full); optional **colour rules** (see below) |
 | Lamp | ON/OFF colour, optional blinking |
 | Level bar | vertical/horizontal bar between min and max |
 | Button | `toggle` (invert BOOL), `set` (write a fixed value), `input` (operator types a value), `momentary` (TRUE while pressed, FALSE on release), `link` |
+| Table | grid of texts; any cell can show a tag's live value (with colour rules) – see *Tables* below |
+
+**Value colour rules** – select a PLC value and press *Edit colour rules…* in the
+properties panel. The window shows a table with one rule per row: a condition
+(*between … and …*, `<`, `≤`, `>`, `≥`, *equals*, *not equal*, *contains text*), the
+value or text to compare with, the text colour, an optional background, a frame
+around the value and blinking. The rules are checked from top to bottom and the
+first one that matches wins; when none matches the value keeps its normal colour.
+*Equals* compares numbers as numbers and anything else as text (ignoring case and
+surrounding spaces), so text tags can get a colour per value (e.g. `RUNNING` green,
+`FAULT` red); for a BOOL use `1`/`0` or its *Text when TRUE/FALSE*. Screens made
+with the old single *Alarm limits* (low / high / alarm colour) are converted
+automatically into two rules (`< low` and `> high`, framed).
+
+**Tables** – choose *Table* in the palette (Building section), enter the number of
+rows and columns (and whether the first row is a header) and the table is placed.
+Double-click a cell to type its text (Enter saves, Tab goes to the next cell, Esc
+cancels). Right-click a cell to insert a row above/below, a column left/right, or
+delete the row/column; the table grows or shrinks by one row/column. Drag the line
+between two rows or columns to change the row height / column width (or type it in the
+properties panel). Click a cell (or right-click → *Format cell…*) to format it on its
+own: text, font size, alignment, text colour, cell background, bold, italic, line width and
+line colour of the cell, row height and column width. Shift+click another cell to format a
+whole range at once; *Clear cell formatting* goes back to the table's settings. Press
+*Table properties* (or Esc) to return to the colours, font, grid lines and alignment of the
+whole table. The right-click menu groups *Insert*, *Delete row / column*, *Order* and
+*Lock and visibility* in sub-menus.
+
+A cell can show a **live tag value**: select the cell and choose *Tag shown in the cell*.
+The cell text becomes a template – `{value}` is replaced by the value (formatted with the
+tag's decimals and unit), e.g. `Temp: {value}`; without `{value}` the value follows the
+text, and an empty cell shows just the value. *Colour rules* (the same table as for PLC
+values) colour the cell's text / background, draw a frame or blink by value or text.
+Hovering the cell shows the tag name and value.
 
 Any element can also **open another screen** when clicked (*Click opens screen*) –
 build a site map → building → floor → room drill-down that way. A floor plan can
@@ -561,13 +595,17 @@ proportions), Del, Ctrl+Z/Ctrl+Y, Ctrl+C/Ctrl+X/Ctrl+V, Ctrl+D, Ctrl+A, arrows
 (Shift ×10), R rotate 90°, `[` `]` order, Alt disables snapping, Ctrl+wheel zoom,
 Ctrl+S save. **Live** shows real PLC values while you edit.
 
-* **Several objects at once** – Ctrl+click or Shift+click objects (or rows in the
-  *Layers* list) to add/remove them, Ctrl+A selects everything. Dragging, arrows,
+* **Several objects at once** – drag a frame with the mouse starting on an empty
+  spot (or on a locked object, e.g. a room or floor plan used as background): every
+  unlocked object completely inside the frame is selected. Shift/Ctrl+drag adds to the
+  current selection (and works starting anywhere). Ctrl+click or Shift+click objects (or
+  rows in the *Layers* list) to add/remove them, Ctrl+A selects everything. Dragging, arrows,
   Delete, copy, duplicate, order, rotate, lock and the visibility settings then apply
   to all selected objects.
 * **Right-click menu** – on an object: Cut, Copy, Paste here, Duplicate, Delete,
-  Bring to front / forward, Send backward / to back, Rotate 90°, Lock/Unlock,
-  Hide at run time / Always show, Visibility by tag…, Edit tag settings, Select all.
+  *Order* ▸ (bring to front / forward, send backward / to back), Rotate 90°,
+  *Lock and visibility* ▸ (Lock/Unlock, Hide at run time / Always show, Visibility by
+  tag…), Edit tag settings, Select all.
   On an empty spot: Paste here, Select all, Canvas settings, Zoom to fit, Export SVG.
 * **Copy between screens** – the clipboard is kept in the browser, so objects copied
   in one screen's designer can be pasted into another screen's designer (also in

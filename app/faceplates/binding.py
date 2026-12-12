@@ -191,6 +191,11 @@ def substitute_layout(layout: dict, mapping: dict[int, int | None]) -> dict:
             el["visPoint"] = new
             if new is None and el.get("vis") == "tag":
                 el["vis"] = "always"
+        for row in el.get("cellTags") or []:  # tags shown in table cells
+            for i, cell in enumerate(row or []):
+                if isinstance(cell, dict) and cell.get("point"):
+                    new = mapping.get(cell["point"], cell["point"])
+                    row[i] = {**cell, "point": new} if new is not None else None
     return out
 
 
